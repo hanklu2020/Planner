@@ -135,6 +135,15 @@ struct Schedule: Codable, Hashable {
     }
 }
 
+struct PlanTaskPlacement: Equatable {
+    enum Position: Equatable {
+        case before(UUID), after(UUID), end
+    }
+
+    let schedule: Schedule?
+    let position: Position
+}
+
 struct Goal: Codable, Identifiable, Equatable {
     var id = UUID()
     var title = ""

@@ -141,6 +141,38 @@ final class PlannerTests: XCTestCase {
         XCTAssertEqual(store.task(a.id)?.planningHistory.count, 2)
     }
     @MainActor
+    func testAgendaDragKeepsBatchOrderAndUndoesCrossDayPlacement() throws {
+        let (store, directory, defaults, suite) = makeStore()
+        defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }
+        let source = Schedule(date(2026, 11, 24))
+        let destination = Schedule(date(2026, 12, 3))
+        let first = PlannerTask(title: "第一項", schedule: source, deadline: date(2026, 12, 4))
+        let second = PlannerTask(title: "第二項", schedule: source)
+        let existing = PlannerTask(title: "已有的任務", schedule: destination)
+        let done = PlannerTask(title: "已完成", schedule: source, completedAt: source.date)
+        for task in [first, second, existing, done] { XCTAssertTrue(store.saveTask(task)) }
+        let original = store.data
+        let drop = PlanTaskPlacement(schedule: destination, position: .before(existing.id))
+
+        XCTAssertFalse(store.movePlanTasks([first.id, done.id], to: drop))
+        XCTAssertEqual(store.data, original)
+        XCTAssertTrue(store.movePlanTasks([second.id], to: .init(schedule: source, position: .before(first.id))))
+        XCTAssertEqual(store.task(second.id)?.planningHistory, [])
+        let reordered = store.data
+        XCTAssertTrue(store.movePlanTasks([first.id, second.id], to: drop))
+        let order = store.data.tasks.filter { $0.isOpen && $0.schedule == destination }.sorted(by: PlannerStore.planBefore)
+        XCTAssertEqual(order.map(\.id), [second.id, first.id, existing.id])
+        XCTAssertEqual(store.task(first.id)?.deadline, first.deadline)
+        XCTAssertEqual(store.data.completions, original.completions)
+        XCTAssertEqual(try PlannerDisk(directory: directory).load().tasks, store.data.tasks)
+
+        store.undoChange()
+        XCTAssertEqual(store.data.tasks.map(\.schedule), reordered.tasks.map(\.schedule))
+        XCTAssertEqual(store.data.tasks.map(\.planOrder), reordered.tasks.map(\.planOrder))
+        XCTAssertEqual(store.data.completions, original.completions)
+    }
+
+    @MainActor
     func testCorruptFileLocksWritesUntilValidRestore() throws {
         let (store, directory, defaults, suite) = makeStore()
         defer { try? FileManager.default.removeItem(at: directory); defaults.removePersistentDomain(forName: suite) }

@@ -66,7 +66,7 @@ struct TaskRow: View {
     var selecting = false
     var selected = false
     var onSelect: (() -> Void)?
-    var onLongPress: (() -> Void)?
+    var drag: PlanDrag?
     var scheduleDisplay: TaskScheduleDisplay = .standard
     var completionDay: Date?
     @State private var editing: TaskPresentation?
@@ -82,18 +82,17 @@ struct TaskRow: View {
                 } label: {
                     Image(systemName: selecting ? (selected ? "checkmark.circle.fill" : "circle") : (task.isDone ? "checkmark.circle.fill" : "circle"))
                         .font(.title3).foregroundStyle(task.cancelled ? Color.secondary : .plannerAccent)
-                        .frame(width: 32, height: 40)
+                        .frame(width: drag == nil ? 32 : 44, height: drag == nil ? 40 : 44)
                 }
                 .buttonStyle(.borderless).disabled(task.cancelled && !selecting)
                 .accessibilityLabel(selecting ? "選取：\(task.title)" : "完成：\(task.title)")
                 taskLabel
-                .contentShape(Rectangle())
-                .onTapGesture { if selecting { onSelect?() } else { editing = TaskPresentation(task: task) } }
-                .onLongPressGesture { onLongPress?() }
+                    .frame(minHeight: drag == nil ? nil : 44)
+                    .contentShape(Rectangle())
+                    .onTapGesture { if selecting { onSelect?() } else { editing = TaskPresentation(task: task) } }
+                    .planDragMark(drag, .task(task.id, title: task.title, schedule: task.schedule))
                 if !selecting {
-                    if task.isOpen {
-                        scheduleButton
-                    }
+                    if task.isOpen && scheduleDisplay != .compact { scheduleButton }
                     if !task.steps.isEmpty {
                         Button { expanded.toggle() } label: { Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.caption).frame(width: 28, height: 40) }
                             .buttonStyle(.borderless).accessibilityLabel("展開步驟：\(task.title)")
@@ -111,14 +110,20 @@ struct TaskRow: View {
             }
         }
         .contextMenu {
-            if task.isOpen {
-                Button("安排日期", systemImage: "calendar") { scheduling = true }
-                if let schedule = task.schedule, schedule.scale == .day {
-                    Button("切換當日重點", systemImage: "star") { store.toggleFocus(task.id, on: schedule.date) }
+            if drag == nil && !selecting {
+                if task.isOpen {
+                    Button("安排日期", systemImage: "calendar") { scheduling = true }
+                    focusAction
                 }
+                Button("編輯任務", systemImage: "pencil") { editing = TaskPresentation(task: task) }
+                Button(role: .destructive) { confirmDelete = true } label: { Label("刪除任務", systemImage: "trash") }
             }
-            Button("編輯任務", systemImage: "pencil") { editing = TaskPresentation(task: task) }
-            Button(role: .destructive) { confirmDelete = true } label: { Label("刪除任務", systemImage: "trash") }
+        }
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if drag != nil {
+                Button("安排日期", systemImage: "calendar") { scheduling = true }.tint(.plannerAccent)
+                focusAction.tint(.orange)
+            }
         }
         .swipeActions(allowsFullSwipe: false) {
             if !selecting { Button("刪除", role: .destructive) { confirmDelete = true } }
@@ -160,19 +165,18 @@ struct TaskRow: View {
         }
     }
 
+    @ViewBuilder private var focusAction: some View {
+        if let schedule = task.schedule, schedule.scale == .day {
+            Button("切換當日重點", systemImage: "star") { store.toggleFocus(task.id, on: schedule.date) }
+        }
+    }
+
     private var scheduleButton: some View {
         Button { scheduling = true } label: {
-            Group {
-                switch scheduleDisplay {
-                case .compact:
-                    Image(systemName: "calendar").frame(minWidth: 44, minHeight: 44)
-                case .standard, .attention:
-                    Text(scheduleDisplay == .attention ? (task.schedule == nil ? "安排" : "改期") : task.schedule?.label ?? "待安排")
-                        .padding(.horizontal, 9).padding(.vertical, 7)
-                        .background(Color.plannerAccent.opacity(0.08), in: Capsule())
-                        .frame(minHeight: 44)
-                }
-            }.font(.caption).contentShape(Rectangle())
+            Text(scheduleDisplay == .attention ? (task.schedule == nil ? "安排" : "改期") : task.schedule?.label ?? "待安排")
+                .padding(.horizontal, 9).padding(.vertical, 7)
+                .background(Color.plannerAccent.opacity(0.08), in: Capsule())
+                .frame(minHeight: 44).font(.caption).contentShape(Rectangle())
         }.buttonStyle(.borderless).accessibilityLabel("安排日期：\(task.title)")
     }
 

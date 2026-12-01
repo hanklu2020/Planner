@@ -68,12 +68,7 @@ private struct PlanRows {
             }
             matching.append(task)
         }
-        matching.sort { a, b in
-            let ad = a.schedule?.date ?? .distantFuture, bd = b.schedule?.date ?? .distantFuture
-            if ad != bd { return ad < bd }
-            if a.schedule?.scale != b.schedule?.scale { return (a.schedule?.scale.rank ?? 4) < (b.schedule?.scale.rank ?? 4) }
-            return PlannerStore.planBefore(a, b)
-        }
+        matching.sort(by: PlannerStore.agendaBefore)
         active = matching.filter(\.isOpen)
         done = matching.filter(\.isDone)
         cancelled = matching.filter(\.cancelled)
@@ -100,9 +95,8 @@ struct PlanView: View {
     @State private var queue: TaskBatch?
     @State private var dateSheet = false
     @State private var review = false
-    @State private var orderMode: EditMode = .inactive
-
-    private var ordering: Bool { orderMode.isEditing }
+    @StateObject private var drag = PlanDrag()
+    @State private var dragMonth: Date?
 
     private var scope: PlanScope {
         PlanScope(anchor: anchor, scale: scale, filter: filter, domain: domain, goalID: goalID,
@@ -121,6 +115,7 @@ struct PlanView: View {
                 }
                 filterHeader(rows)
                 activeFilters
+                if drag.isActive, let month = dragMonth { dragCalendar(month) }
                 taskList(rows, scope: scope)
             }
             .background(Color(uiColor: .systemGroupedBackground))
@@ -128,10 +123,10 @@ struct PlanView: View {
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
-                    PlannerNotice()
+                    if !drag.isActive { PlannerNotice() }
                     if selecting {
                         selectionBar(visible: visibleIDs, selectedTasks: selectedTasks)
-                    } else if filter == .unplanned && !rows.active.isEmpty && !ordering && !scope.isSearching {
+                    } else if filter == .unplanned && !rows.active.isEmpty && !drag.isActive && !scope.isSearching {
                         Button("連續安排這 \(rows.active.count) 項任務", systemImage: "calendar.badge.plus") {
                             queue = TaskBatch(taskIDs: visibleIDs)
                         }.font(.subheadline.weight(.medium)).frame(maxWidth: .infinity).padding(13).background(.regularMaterial)
@@ -140,7 +135,6 @@ struct PlanView: View {
             }
             .onChange(of: scope) { _, _ in
                 selected.removeAll()
-                orderMode = .inactive
                 showDone = false
             }
             .onChange(of: rows.active.map(\.id)) { _, ids in selected.formIntersection(ids) }
@@ -150,46 +144,56 @@ struct PlanView: View {
             .sheet(isPresented: $dateSheet) { periodPicker }
             .sheet(isPresented: $review, onDismiss: { store.pendingGoalID = nil }) { ReviewView() }
         }
+        .background(PlanDragBridge(drag: drag, navigate: navigateDrag, drop: dropTasks))
+        .overlay {
+            if drag.isActive { PlanDragPreview(position: drag.position, title: drag.title, count: drag.ids.count) }
+        }
+        .onAppear { drag.setPresented(true) }
+        .onDisappear { drag.setPresented(false); dragMonth = nil }
+        .onChange(of: drag.isActive) { _, active in if !active { dragMonth = nil } }
     }
 
     private func taskList(_ rows: PlanRows, scope: PlanScope) -> some View {
         List {
-            if scope.usesCalendar && !ordering && !scope.isSearching {
-                if scale == .month { MonthGrid(anchor: anchor) { anchor = $0; scale = .day } }
+            if scope.usesCalendar && !scope.isSearching {
+                if scale == .month { MonthGrid(anchor: anchor, drag: drag) { anchor = $0; scale = .day } }
                 if scale == .year { yearGrid }
                 if scale == .week { weekStrip }
             }
-            if rows.active.isEmpty && (selecting || rows.done.isEmpty)
+            if rows.active.isEmpty && drag.isActive && scope.usesCalendar && scale == .day {
+                let destination = PlanDragMark.end(Schedule(anchor))
+                Label("移到 \(dateTitle)", systemImage: "calendar")
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .foregroundStyle(Color.plannerAccent)
+                    .listRowBackground(Color.plannerAccent.opacity(drag.hover?.mark == destination ? 0.20 : 0.08))
+                    .planDragMark(drag, destination)
+            } else if rows.active.isEmpty && (selecting || rows.done.isEmpty)
                 && (selecting || rows.cancelled.isEmpty || (filter != .all && !scope.isSearching)) {
                 emptyState(rows, scope: scope)
             }
-            if ordering {
-                orderSections(rows.active)
-            } else {
-                if !rows.active.isEmpty { openSections(rows.active, scope: scope) }
-                if !selecting {
-                    if !rows.done.isEmpty { completedSection(rows.done, scope: scope) }
-                    if !rows.cancelled.isEmpty && (filter == .all || scope.isSearching) {
-                        if scope.isSearching { Section("已取消") { ForEach(rows.cancelled) { TaskRow(task: $0) } } }
-                        else { DisclosureGroup("已取消 · \(rows.cancelled.count)") { ForEach(rows.cancelled) { TaskRow(task: $0) } } }
-                    }
-                    if !scope.isSearching, let id = store.pendingGoalID, let goal = store.goal(id) {
-                        Section {
-                            Text("「\(goal.title)」的任務已全部完成。").font(.subheadline)
-                            Button("確認目標是否達成") { review = true }
-                            Button("稍後確認") { store.pendingGoalID = nil }
-                        }
+            if !rows.active.isEmpty { openSections(rows.active, scope: scope) }
+            if !selecting {
+                if !rows.done.isEmpty { completedSection(rows.done, scope: scope) }
+                if !rows.cancelled.isEmpty && (filter == .all || scope.isSearching) {
+                    if scope.isSearching { Section("已取消") { ForEach(rows.cancelled) { TaskRow(task: $0) } } }
+                    else { DisclosureGroup("已取消 · \(rows.cancelled.count)") { ForEach(rows.cancelled) { TaskRow(task: $0) } } }
+                }
+                if !scope.isSearching, let id = store.pendingGoalID, let goal = store.goal(id) {
+                    Section {
+                        Text("「\(goal.title)」的任務已全部完成。").font(.subheadline)
+                        Button("確認目標是否達成") { review = true }
+                        Button("稍後確認") { store.pendingGoalID = nil }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped).listSectionSpacing(.compact).contentMargins(.top, 4)
-        .environment(\.editMode, $orderMode)
-        .modifier(PlannerSearchPull(enabled: !search.isVisible && !ordering && !selecting) {
+        .allowsHitTesting(!drag.isActive)
+        .modifier(PlannerSearchPull(enabled: !search.isVisible && !drag.isActive && !selecting) {
             withAnimation(.easeOut(duration: 0.2)) { search.reveal(focus: false) }
         })
         .simultaneousGesture(MagnificationGesture().onEnded { factor in
-            guard scope.usesCalendar, !ordering, !selecting else { return }
+            guard scope.usesCalendar, !drag.isActive, !selecting else { return }
             let next = scale.rank + (factor < 0.85 ? 1 : factor > 1.15 ? -1 : 0)
             scale = TimeScale.allCases[min(3, max(0, next))]
         })
@@ -197,16 +201,14 @@ struct PlanView: View {
 
     @ToolbarContentBuilder private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .principal) {
-            if scope.usesCalendar { dateHeader }
+            if drag.isActive || scope.usesCalendar { dateHeader }
             else {
                 Text(scope.isSearching && searchesAll ? "搜尋全部任務" : filter.title)
                     .font(.headline).lineLimit(1).accessibilityAddTraits(.isHeader)
             }
         }
         ToolbarItem(placement: .topBarLeading) {
-            if ordering {
-                Button("完成") { withAnimation { orderMode = .inactive } }
-            } else if selecting {
+            if selecting {
                 Button("取消選取", action: endSelecting)
             } else {
                 Menu {
@@ -230,16 +232,28 @@ struct PlanView: View {
                 } label: {
                     Image(systemName: domain == nil && goalID == nil ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }.accessibilityLabel("搜尋、篩選與選取").accessibilityIdentifier("planActions")
+                    .disabled(drag.isActive)
             }
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { addTask() } label: { Image(systemName: "plus") }
-                .accessibilityLabel("新增任務").disabled(ordering || selecting)
+                .accessibilityLabel("新增任務").disabled(drag.isActive || selecting)
         }
     }
 
     @ViewBuilder private var dateHeader: some View {
-        if typeSize.isAccessibilitySize || ordering || selecting {
+        if drag.isActive {
+            HStack(spacing: 1) {
+                periodArrow(-1)
+                Button { navigateDrag(.calendar) } label: {
+                    Label(dateTitle, systemImage: dragMonth == nil ? "chevron.down" : "chevron.up")
+                        .font(.headline).lineLimit(1).minimumScaleFactor(0.64)
+                        .padding(.horizontal, 4).frame(minHeight: 44)
+                }.buttonStyle(.plain).foregroundStyle(Color.plannerAccent)
+                    .allowsHitTesting(false).planDragMark(drag, .navigate(.calendar))
+                periodArrow(1)
+            }
+        } else if typeSize.isAccessibilitySize || selecting {
             dateMenu(includesPaging: true)
         } else {
             ViewThatFits(in: .horizontal) {
@@ -260,6 +274,7 @@ struct PlanView: View {
                 .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).foregroundStyle(Color.plannerAccent)
             .accessibilityLabel(direction < 0 ? "上一期間" : "下一期間")
+            .allowsHitTesting(!drag.isActive).planDragMark(drag, .navigate(.page(direction)))
     }
 
     private func dateMenu(includesPaging: Bool) -> some View {
@@ -278,7 +293,7 @@ struct PlanView: View {
                 Text(dateTitle).font(.headline).lineLimit(1).minimumScaleFactor(0.72)
                 Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
             }.foregroundStyle(Color.plannerAccent)
-        }.accessibilityLabel("\(dateTitle)，切換期間").disabled(ordering || selecting)
+        }.accessibilityLabel("\(dateTitle)，切換期間").disabled(selecting)
     }
 
     private var dateTitle: String {
@@ -306,6 +321,7 @@ struct PlanView: View {
                 .frame(minHeight: 44).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(isSelected ? .isSelected : [])
             .accessibilityIdentifier("filter_\(value.rawValue)")
+            .allowsHitTesting(!drag.isActive).planDragMark(value == .scheduled ? drag : nil, .navigate(.scheduled))
     }
 
     @ViewBuilder private var activeFilters: some View {
@@ -343,25 +359,61 @@ struct PlanView: View {
     }
 
     private func taskSection(_ tasks: [PlannerTask], title: String, scope: PlanScope) -> some View {
-        let canOrder = Dictionary(grouping: tasks, by: \.schedule).values.contains { $0.count > 1 }
+        let schedule = tasks.first?.schedule
+        let groups = Dictionary(grouping: tasks, by: \.schedule)
+        let canAppend = groups.count == 1 && (schedule != nil || scope.filter == .unplanned)
+        let neighbors = Dictionary(uniqueKeysWithValues: groups.values.flatMap { peers in
+            peers.indices.map { index -> (UUID, (previous: UUID?, next: UUID?)) in
+                let previous = index > 0 ? peers[index - 1].id : nil
+                let next = index + 1 < peers.count ? peers[index + 1].id : nil
+                return (peers[index].id, (previous, next))
+            }
+        })
+        let destination = PlanDragMark.end(schedule)
         let style: TaskScheduleDisplay = scope.filter == .attention && !scope.searchesAll ? .attention
-            : scope.usesCalendar && scope.scale == .day ? .compact : .standard
+            : scope.usesCalendar && (scale == .day || scale == .week) ? .compact : .standard
         return Section {
             ForEach(tasks) { task in
-                TaskRow(task: task, selecting: selecting, selected: selected.contains(task.id),
-                        onSelect: { toggle(task.id) }, onLongPress: { selecting = true; selected.insert(task.id) },
-                        scheduleDisplay: style, completionDay: scope.completionDay)
+                planTaskRow(task, neighbors: neighbors[task.id], style: style, scope: scope)
             }
         } header: {
-            HStack {
-                Text(title)
-                Spacer()
-                if canOrder && !selecting {
-                    Button("排序") { beginOrdering() }
-                        .textCase(nil).font(.subheadline.weight(.medium))
+            Text(title)
+                .foregroundStyle(drag.hover?.mark == destination ? Color.plannerAccent : .secondary)
+                .frame(maxWidth: .infinity, minHeight: drag.isActive && canAppend ? 32 : nil, alignment: .leading)
+                .planDragMark(canAppend ? drag : nil, destination)
+        }
+    }
+
+    private func planTaskRow(_ task: PlannerTask, neighbors: (previous: UUID?, next: UUID?)?,
+                             style: TaskScheduleDisplay, scope: PlanScope) -> some View {
+        TaskRow(task: task, selecting: selecting, selected: selected.contains(task.id),
+                       onSelect: { toggle(task.id) }, drag: selecting ? nil : drag,
+                       scheduleDisplay: style, completionDay: scope.completionDay)
+            .opacity(drag.ids.contains(task.id) ? 0.38 : 1)
+            .listRowInsets(EdgeInsets(top: 3, leading: 13, bottom: 3, trailing: 16))
+            .overlay(alignment: .top) {
+                if drag.hover?.placement.position == .before(task.id) { insertionLine }
+            }
+            .overlay(alignment: .bottom) {
+                if drag.hover?.placement.position == .after(task.id) { insertionLine }
+            }
+            .accessibilityActions {
+                if !selecting, let previous = neighbors?.previous {
+                    Button("往上移") {
+                        store.movePlanTasks([task.id], to: .init(schedule: task.schedule, position: .before(previous)))
+                    }
+                }
+                if !selecting, let next = neighbors?.next {
+                    Button("往下移") {
+                        store.movePlanTasks([task.id], to: .init(schedule: task.schedule, position: .after(next)))
+                    }
                 }
             }
-        }
+    }
+
+    private var insertionLine: some View {
+        Capsule().fill(Color.plannerAccent).frame(height: 3)
+            .padding(.leading, 11).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     private func completedSection(_ tasks: [PlannerTask], scope: PlanScope) -> some View {
@@ -431,25 +483,6 @@ struct PlanView: View {
         }.font(.subheadline.weight(.medium)).padding(14).background(.regularMaterial)
     }
 
-    private func orderSections(_ tasks: [PlannerTask]) -> some View {
-        let groups = Dictionary(grouping: tasks, by: \.schedule)
-        var seen: Set<Schedule?> = []
-        let schedules = tasks.map(\.schedule).filter { seen.insert($0).inserted }
-        return ForEach(schedules, id: \.self) { schedule in
-            let group = groups[schedule] ?? []
-            Section(schedules.count == 1 && scope.usesCalendar && scale == .day ? "當日任務 · \(group.count)" : schedule?.label ?? "待安排") {
-                ForEach(group) { task in
-                    Text(task.title).padding(.vertical, 6).moveDisabled(group.count < 2)
-                }.onMove { store.movePlanTasks(group, from: $0, to: $1) }
-            }
-        }
-    }
-
-    private func beginOrdering() {
-        endSelecting()
-        withAnimation { orderMode = .active }
-    }
-
     private func endSelecting() { selecting = false; selected.removeAll() }
 
     private func toggle(_ id: UUID) { if selected.contains(id) { selected.remove(id) } else { selected.insert(id) } }
@@ -465,6 +498,60 @@ struct PlanView: View {
     }
 
     private func shift(_ value: Int) { anchor = PlannerDates.shifted(anchor, scale, by: value) }
+
+    private func navigateDrag(_ action: PlanDragNavigation) {
+        switch action {
+        case .page(let direction):
+            dragMonth = nil
+            changeFilter(.scheduled)
+            shift(direction)
+        case .calendar:
+            dragMonth = dragMonth == nil ? anchor : nil
+        case .month(let direction):
+            dragMonth = PlannerDates.shifted(dragMonth ?? anchor, .month, by: direction)
+        case .day(let date):
+            dragMonth = nil
+            changeFilter(.scheduled)
+            anchor = date
+            scale = .day
+        case .scheduled:
+            dragMonth = nil
+            changeFilter(.scheduled)
+        }
+    }
+
+    private func dropTasks(_ ids: Set<UUID>, at placement: PlanTaskPlacement) -> Bool {
+        guard store.movePlanTasks(ids, to: placement) else { return false }
+        if let date = placement.schedule, dragMonth != nil {
+            changeFilter(.scheduled)
+            anchor = date.date
+            scale = date.scale
+        }
+        return true
+    }
+
+    private func dragCalendar(_ month: Date) -> some View {
+        VStack(spacing: 4) {
+            HStack {
+                dragMonthArrow(-1)
+                Spacer()
+                Text(PlannerDates.heading(month, scale: .month)).font(.subheadline.weight(.semibold))
+                Spacer()
+                dragMonthArrow(1)
+            }
+            MonthGrid(anchor: month, drag: drag) { navigateDrag(.day($0)) }
+        }
+        .padding(.horizontal, 16).padding(.bottom, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .allowsHitTesting(false)
+    }
+
+    private func dragMonthArrow(_ direction: Int) -> some View {
+        Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+            .font(.subheadline.weight(.semibold)).foregroundStyle(Color.plannerAccent)
+            .frame(width: 44, height: 34)
+            .planDragMark(drag, .navigate(.month(direction)))
+    }
 
     private func addTask() {
         var value = PlannerTask(domain: domain, goalID: goalID)
@@ -486,9 +573,12 @@ struct PlanView: View {
             ForEach(0..<7) { index in
                 let date = PlannerDates.shifted(PlannerDates.start(anchor, .week), .day, by: index)
                 let count = store.data.tasks.filter { $0.isOpen && $0.schedule?.appears(in: date, scale: .day) == true }.count
+                let mark = PlanDragMark.day(date)
                 Button { anchor = date; scale = .day } label: {
                     VStack(spacing: 6) { Text(PlannerDates.text(date, "EEEEE")).font(.caption); Text(PlannerDates.text(date, "d")).font(.headline); Text("\(count)").font(.caption2).foregroundStyle(.secondary) }.frame(maxWidth: .infinity)
                 }.buttonStyle(.borderless)
+                    .background(Color.plannerAccent.opacity(drag.hover?.mark == mark ? 0.19 : 0), in: RoundedRectangle(cornerRadius: 8))
+                    .planDragMark(drag, mark)
             }
         }.padding(.vertical, 7)
     }
@@ -513,6 +603,7 @@ struct PlanView: View {
 struct MonthGrid: View {
     @EnvironmentObject private var store: PlannerStore
     let anchor: Date
+    var drag: PlanDrag? = nil
     var select: (Date) -> Void
     private var calendar: Calendar { PlannerDates.calendar }
     private var first: Date { PlannerDates.start(anchor, .month) }
@@ -529,6 +620,7 @@ struct MonthGrid: View {
                     let date = PlannerDates.shifted(first, .day, by: index - offset)
                     let count = counts[calendar.startOfDay(for: date)] ?? 0
                     let target = goalDays.contains(calendar.startOfDay(for: date))
+                    let mark = PlanDragMark.day(date)
                     Button { select(date) } label: {
                         VStack(spacing: 3) {
                             Text("\(index - offset + 1)").font(.subheadline.weight(calendar.isDateInToday(date) ? .bold : .regular))
@@ -537,8 +629,9 @@ struct MonthGrid: View {
                                 if target { Image(systemName: "scope").font(.system(size: 8)).foregroundStyle(.orange) }
                             }.frame(height: 10)
                         }.frame(maxWidth: .infinity, minHeight: 43)
-                            .background(calendar.isDateInToday(date) ? Color.plannerAccent.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 8))
+                            .background(Color.plannerAccent.opacity(drag?.hover?.mark == mark ? 0.23 : calendar.isDateInToday(date) ? 0.12 : 0), in: RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.borderless).accessibilityLabel("\(PlannerDates.text(date))，\(count)項任務")
+                        .planDragMark(drag, mark)
                 }
             }
         }

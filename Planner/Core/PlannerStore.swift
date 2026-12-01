@@ -344,20 +344,80 @@ final class PlannerStore: ObservableObject {
         (document.tasks.lazy.filter { $0.schedule == schedule }.compactMap(\.planOrder).max() ?? 0) + 1
     }
 
-    func movePlanTasks(_ rows: [PlannerTask], from offsets: IndexSet, to destination: Int) {
-        guard let first = rows.first else { return }
-        let visible = Set(rows.map(\.id))
-        var moved = rows
-        moved.move(fromOffsets: offsets, toOffset: destination)
-        let siblings = data.tasks.filter { $0.isOpen && $0.schedule == first.schedule }.sorted(by: Self.planBefore)
-        var replacements = moved.makeIterator()
-        let ids = siblings.map { visible.contains($0.id) ? (replacements.next()?.id ?? $0.id) : $0.id }
-        let positions = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, $0.offset - ids.count) })
-        commit { document in
-            for i in document.tasks.indices {
-                if let order = positions[document.tasks[i].id] { document.tasks[i].planOrder = order }
+    @discardableResult
+    func movePlanTasks(_ ids: Set<UUID>, to placement: PlanTaskPlacement) -> Bool {
+        let moved = data.tasks.filter { ids.contains($0.id) && $0.isOpen }.sorted(by: Self.agendaBefore)
+        guard !moved.isEmpty, moved.count == ids.count else { return false }
+        let destination = data.tasks.filter { $0.isOpen && $0.schedule == placement.schedule }.sorted(by: Self.planBefore)
+        var arranged = destination.filter { !ids.contains($0.id) }
+        let insertion: Int
+        switch placement.position {
+        case .before(let id):
+            guard let index = arranged.firstIndex(where: { $0.id == id }) else { return false }
+            insertion = index
+        case .after(let id):
+            guard let index = arranged.firstIndex(where: { $0.id == id }) else { return false }
+            insertion = index + 1
+        case .end:
+            insertion = arranged.count
+        }
+        arranged.insert(contentsOf: moved, at: insertion)
+        guard arranged.map(\.id) != destination.map(\.id) else { return false }
+
+        let updates: [UUID: Int] = Dictionary(uniqueKeysWithValues: arranged.enumerated().compactMap { index, task in
+            let rank = index - arranged.count
+            return task.schedule != placement.schedule || task.planOrder != rank ? (task.id, rank) : nil
+        })
+        let previous = Dictionary(uniqueKeysWithValues: arranged.filter { updates[$0.id] != nil }.map { ($0.id, $0) })
+        guard commit({ document in
+            for index in document.tasks.indices {
+                guard let rank = updates[document.tasks[index].id] else { continue }
+                if document.tasks[index].schedule != placement.schedule {
+                    document.tasks[index].planningHistory.append(
+                        PlanningChange(previous: document.tasks[index].schedule, next: placement.schedule)
+                    )
+                    document.tasks[index].schedule = placement.schedule
+                }
+                document.tasks[index].planOrder = rank
+            }
+        }) else { return false }
+
+        let rescheduled = moved.contains { $0.schedule != placement.schedule }
+        let message = if rescheduled, let schedule = placement.schedule {
+            "已移動 \(moved.count) 項至 \(schedule.label)"
+        } else {
+            rescheduled ? "已將 \(moved.count) 項放回待安排" : "已調整任務順序"
+        }
+        offerUndo(message) { [weak self] in
+            guard let self,
+                  previous.values.allSatisfy({ saved in
+                      guard let current = self.task(saved.id) else { return false }
+                      return current.isOpen && current.planOrder == updates[saved.id] && current.schedule == placement.schedule
+                  }) else { return }
+            self.commit { document in
+                for index in document.tasks.indices {
+                    guard let saved = previous[document.tasks[index].id] else { continue }
+                    if document.tasks[index].schedule != saved.schedule {
+                        document.tasks[index].planningHistory.append(
+                            PlanningChange(previous: document.tasks[index].schedule, next: saved.schedule)
+                        )
+                        document.tasks[index].schedule = saved.schedule
+                    }
+                    document.tasks[index].planOrder = saved.planOrder
+                }
             }
         }
+        return true
+    }
+
+    static func agendaBefore(_ a: PlannerTask, _ b: PlannerTask) -> Bool {
+        let first = a.schedule?.date ?? .distantFuture
+        let second = b.schedule?.date ?? .distantFuture
+        if first != second { return first < second }
+        let firstScale = a.schedule?.scale.rank ?? TimeScale.allCases.count
+        let secondScale = b.schedule?.scale.rank ?? TimeScale.allCases.count
+        if firstScale != secondScale { return firstScale < secondScale }
+        return planBefore(a, b)
     }
 
     static func planBefore(_ a: PlannerTask, _ b: PlannerTask) -> Bool {
