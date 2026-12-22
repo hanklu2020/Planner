@@ -52,7 +52,7 @@ final class PlannerUITests: XCTestCase {
         let app = XCUIApplication(); app.launch(); prepare(app)
         app.tabBars.buttons["計畫"].tap()
         let previousPeriod = app.buttons["上一期間"]
-        if !previousPeriod.isHittable {
+        if !previousPeriod.exists || !previousPeriod.isHittable {
             app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "，切換期間")).firstMatch.tap()
         }
         previousPeriod.tap()
@@ -60,7 +60,7 @@ final class PlannerUITests: XCTestCase {
         let target = "Delete this task \(suffix)"
         let neighbor = "Keep this task \(suffix)"
         for title in [target, neighbor] {
-            app.buttons["新增任務"].tap()
+            app.buttons["planAddTask"].tap()
             let field = app.textFields["taskTitle"]
             field.tap()
             field.typeText(title)
@@ -75,7 +75,9 @@ final class PlannerUITests: XCTestCase {
 
         func showConfirmation(for row: XCUIElement, title: String) -> XCUIElement {
             row.swipeLeft()
-            app.buttons["刪除"].tap()
+            let action = app.buttons["刪除"].firstMatch
+            XCTAssertTrue(action.waitForExistence(timeout: 8))
+            action.tap()
             let alert = app.alerts["刪除任務？"]
             XCTAssertTrue(alert.waitForExistence(timeout: 5))
             XCTAssertTrue(alert.staticTexts[title].exists)
@@ -105,7 +107,7 @@ final class PlannerUITests: XCTestCase {
         app.buttons["filter_待安排"].tap()
         let suffix = String(UUID().uuidString.prefix(4))
         for name in ["整理資料", "準備報告"] {
-            app.buttons["新增任務"].tap()
+            app.buttons["planAddTask"].tap()
             app.textFields["taskTitle"].tap(); app.textFields["taskTitle"].typeText(name + suffix)
             app.buttons["saveTask"].tap()
         }

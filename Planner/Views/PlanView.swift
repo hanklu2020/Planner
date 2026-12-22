@@ -238,7 +238,7 @@ struct PlanView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button { addTask() } label: { Image(systemName: "plus") }
-                .accessibilityLabel("新增任務").disabled(drag.isActive || selecting)
+                .accessibilityLabel("新增任務").accessibilityIdentifier("planAddTask").disabled(drag.isActive || selecting)
         }
     }
 
