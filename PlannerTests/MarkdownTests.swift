@@ -194,7 +194,10 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(store.loading)
         await store.openFolder(root)
         XCTAssertFalse(store.recoveryRequired)
-        XCTAssertEqual(store.data.journal, value.journal)
+        var pinned = value.journal
+        for i in pinned.indices { pinned[i].pinDate() }
+        XCTAssertNotEqual(store.directory, root)
+        XCTAssertEqual(store.data.journal, pinned)
         XCTAssertTrue(store.commit { $0.tasks = []; $0.goals = []; $0.reviews = [] })
         await store.flush()
         let loaded = try XCTUnwrap(MarkdownVault(directory: root).load())
@@ -203,7 +206,7 @@ final class MarkdownTests: XCTestCase {
         for _ in 0..<2000 { if !reopened.loading { break }; try await Task.sleep(nanoseconds: 5_000_000) }
         XCTAssertFalse(reopened.loading)
         XCTAssertFalse(reopened.recoveryRequired)
-        XCTAssertEqual(reopened.data.journal, value.journal)
+        XCTAssertEqual(reopened.data.journal, pinned)
         await store.startNew(in: root)
         XCTAssertFalse(store.recoveryRequired); XCTAssertTrue(store.data.journal.isEmpty)
         XCTAssertNotEqual(store.directory, root)
