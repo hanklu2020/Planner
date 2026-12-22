@@ -3,6 +3,7 @@ import UIKit
 
 @MainActor
 final class PlannerStore: ObservableObject {
+    let cloud = CloudSync()
     @Published private(set) var data = PlannerDocument() {
         didSet {
             contactIndex.update(from: oldValue, to: data)
@@ -77,6 +78,7 @@ final class PlannerStore: ObservableObject {
             defaults.removeObject(forKey: "Planner.folder.relative")
         }
         data = opened.document; directory = opened.directory
+        cloud.attach(self)
         recoveryRequired = false; startupReason = ""; error = bookmarkWarning; saveFailed = false
         notice = opened.notice; clearUndo(); clearChangeUndo(); recentTags = []; pendingGoalID = nil
     }
@@ -144,6 +146,7 @@ final class PlannerStore: ObservableObject {
                 files.enqueue(next, urgent: urgent) { [weak self] failure in
                     guard let self, self.saveRevision == revision else { return }
                     self.isSaving = false; self.saveFailed = failure != nil
+                    if failure == nil { self.cloud.schedule(self) }
                     if let failure { self.error = "資料尚未儲存，內容仍保留在畫面中。\n\(failure)" }
                 }
             } else { try disk.save(next); data = next }

@@ -30,6 +30,7 @@ struct SettingsView: View {
                 } header: { Text("資料位置") } footer: {
                     Text("使用 SQLite 保存圖文。切換或建立新資料會保留原位置的檔案。重新載入時，無法儲存的修改會另存復原副本。")
                 }
+                CloudPanel()
                 Section {
                     BackupControls()
                 } header: { Text("備份與還原") } footer: {

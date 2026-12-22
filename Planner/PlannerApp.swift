@@ -37,7 +37,7 @@ struct ContentView: View {
         .sheet(isPresented: $showingSettings) { SettingsView() }
         .onChange(of: scenePhase) { _, value in
             // Refresh relative dates and overdue indicators after midnight / foregrounding.
-            if value == .active { store.objectWillChange.send() }
+            if value == .active { store.objectWillChange.send(); store.cloud.schedule(store) }
             else { store.flushForBackground() }
         }
     }
