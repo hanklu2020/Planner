@@ -13,7 +13,7 @@ struct PlannerApp: App {
 struct ContentView: View {
     @EnvironmentObject private var store: PlannerStore
     @Environment(\.scenePhase) private var scenePhase
-    @State private var tab = 0
+    @State private var tab = 1
     @State private var showingSettings = false
     var body: some View {
         Group {

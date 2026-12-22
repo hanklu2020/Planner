@@ -200,11 +200,32 @@ struct PlannerTask: Codable, Identifiable, Equatable {
     }
 }
 
+struct JournalImage: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var jpeg: Data
+}
+
 struct JournalEntry: Codable, Identifiable, Equatable {
     var id = UUID()
     var date = Date()
     var text = ""
     var language = "zh"
+    // One U+FFFC per inline image, ordered as in NSTextStorage.
+    var images: [JournalImage]?
+    var sources: [UUID]?
+    var day: String?
+    var zone: String?
+    var calendarDay: String { day ?? PlannerDates.text(date, "yyyy-MM-dd") }
+    var localDate: Date { day.flatMap { PlannerDates.date(forDay: $0) } ?? date }
+    var paragraphs: [String] { images == nil ? [text] : text.components(separatedBy: "\u{fffc}") }
+    func age(on today: Date) -> Int {
+        let c = PlannerDates.calendar
+        return c.dateComponents([.day], from: c.startOfDay(for: localDate), to: c.startOfDay(for: today)).day ?? 0
+    }
+    mutating func pinDate() {
+        day = PlannerDates.text(date, "yyyy-MM-dd")
+        zone = TimeZone.current.identifier
+    }
 }
 
 struct Contact: Codable, Identifiable, Equatable {
@@ -215,6 +236,7 @@ struct Contact: Codable, Identifiable, Equatable {
     var archived = false
     var tagIDs: [UUID]?
     var birthday: ContactBirthday?
+    var avatar: Data?
 }
 
 struct Interaction: Codable, Identifiable, Equatable {
@@ -265,7 +287,7 @@ struct CompletionRecord: Codable, Identifiable, Equatable {
 }
 
 struct PlannerDocument: Codable, Equatable {
-    static let currentVersion = 5
+    static let currentVersion = 6
     var version = currentVersion
     var goals: [Goal] = []
     var tasks: [PlannerTask] = []
@@ -328,6 +350,10 @@ struct PlannerDocument: Codable, Equatable {
         func unique<T: Identifiable>(_ values: [T]) -> Bool where T.ID == UUID {
             Set(values.map(\.id)).count == values.count
         }
+        guard journal.allSatisfy({ item in
+            item.paragraphs.count == (item.images?.count ?? 0) + 1 && unique(item.images ?? []) &&
+            (item.images ?? []).allSatisfy { !$0.jpeg.isEmpty }
+        }) else { throw PlannerError.invalidBackup("日記圖文順序不完整。") }
         guard unique(goals), unique(tasks), unique(journal), unique(contacts), unique(interactions), unique(reviews), unique(completions),
               tasks.allSatisfy({ unique($0.steps) }), tagCatalog?.isValid != false else { throw PlannerError.invalidBackup("備份含有重複項目。") }
         let goalIDs = Set(goals.map(\.id)), contactIDs = Set(contacts.map(\.id))

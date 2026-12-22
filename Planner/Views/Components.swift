@@ -83,7 +83,7 @@ private struct TaskDeletionConfirmation: ViewModifier {
                 Button("刪除任務", role: .destructive) { store.deleteTask(request.id) }
                 Button("取消", role: .cancel) { }
             } message: { request in
-                Text(request.title)
+                Text(store.deletionLabel(request.id, title: request.title))
             }
     }
 }
@@ -245,6 +245,7 @@ struct TaskEditor: View {
     @State private var deadline: Date
     @State private var showHistory = false
     @State private var sortingSteps = false
+    @FocusState private var titleFocused: Bool
     private let originalSteps: [Step]
     private let completionDay: Date?
     init(initial: PlannerTask, completionDay: Date? = nil) {
@@ -261,7 +262,8 @@ struct TaskEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("任務名稱", text: $value.title).accessibilityIdentifier("taskTitle")
+                    TextField("任務名稱", text: $value.title).focused($titleFocused).accessibilityIdentifier("taskTitle")
+                        .onAppear { if value.title.isEmpty { titleFocused = true } }
                     TextField("補充說明（選填）", text: $value.notes, axis: .vertical).lineLimit(2...6)
                 }
                 Section("歸屬") {
@@ -349,7 +351,7 @@ struct TaskEditor: View {
                 Button("刪除任務", role: .destructive) { if store.deleteTask(value.id) { dismiss() } }
                 Button("取消", role: .cancel) { }
             } message: {
-                Text(store.task(value.id)?.title ?? value.title)
+                Text(store.deletionLabel(value.id, title: value.title))
             }
             .environment(\.editMode, .constant(sortingSteps ? .active : .inactive))
             .plannerErrors()

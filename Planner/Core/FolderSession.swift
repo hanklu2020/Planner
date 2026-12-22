@@ -9,7 +9,7 @@ struct OpenedFolder {
 // All filesystem work and the coalesced writer share one serial queue.
 final class FolderSession {
     private let queue = DispatchQueue(label: "Planner.files", qos: .userInitiated)
-    private var vault: MarkdownVault?
+    private var vault: SQLiteVault?
     private var pending: PlannerDocument?
     private var work: DispatchWorkItem?
     private let legacy: PlannerDisk
@@ -45,14 +45,21 @@ final class FolderSession {
             try self.flushNow()
             let scoped = directory.startAccessingSecurityScopedResource()
             defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
+            let current = SQLiteVault(directory: directory)
+            if let document = try current.load() {
+                if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".planner/backup.marker").path) {
+                    return try self.install(document, in: MarkdownVault.defaultDirectory, notice: "已從副本還原。")
+                }
+                self.vault = current
+                return OpenedFolder(document: document, directory: directory, notice: nil)
+            }
             let candidate = MarkdownVault(directory: directory)
             if let document = try candidate.load() {
-                if candidate.repair { try candidate.save(document) }
+                guard candidate.warnings.isEmpty else { throw PlannerError.invalidBackup("舊檔部分無法讀取，已停止轉換並保留原件。") }
                 if FileManager.default.fileExists(atPath: directory.appendingPathComponent(".planner/backup.marker").path) {
                     return try self.install(document, in: MarkdownVault.defaultDirectory, notice: "已還原備份，原備份保留。")
                 }
-                self.vault = candidate
-                return OpenedFolder(document: document, directory: directory, notice: candidate.warnings.isEmpty ? nil : "已載入可用內容；部分檔案無法讀取，原檔保留。")
+                return try self.install(document, in: directory, notice: "已轉入新工作區，舊資料保留。")
             }
             if let backup = try candidate.findBackup() {
                 return try self.install(backup, in: MarkdownVault.defaultDirectory, notice: "已從備份還原，原備份保留。")
@@ -105,9 +112,11 @@ final class FolderSession {
         let scoped = folder.startAccessingSecurityScopedResource()
         defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
         let directory = try MarkdownVault.freshLocation(in: folder)
-        let next = MarkdownVault(directory: directory)
+        let next = SQLiteVault(directory: directory)
         var document = value; document.captureCompletions()
+        for i in document.journal.indices where document.journal[i].day == nil { document.journal[i].pinDate() }
         try next.save(document)
+        guard try next.load() == document else { throw PlannerError.invalidBackup("新工作區驗證失敗，原資料保留。") }
         self.vault = next
         return OpenedFolder(document: document, directory: directory, notice: notice)
     }
@@ -154,7 +163,7 @@ final class FolderSession {
             defer { if scoped { parent.stopAccessingSecurityScopedResource() } }
             let folder = parent.appendingPathComponent("Planner備份-\(PlannerDates.text(Date(), "yyyyMMdd-HHmmss"))-\(UUID().uuidString.prefix(6))", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try MarkdownVault(directory: folder).save(document)
+            try SQLiteVault(directory: folder).save(document)
             try Data("Planner backup".utf8).write(to: folder.appendingPathComponent(".planner/backup.marker"), options: .atomic)
             return folder
         }

@@ -434,10 +434,10 @@ final class PlannerStore: ObservableObject {
 
     func journalEntry(on date: Date = Date(), adding record: CompletionRecord? = nil) -> JournalEntry {
         let date = record?.journalDate ?? date
-        var entry = data.journal.filter { PlannerDates.calendar.isDate($0.date, inSameDayAs: date) }
+        var entry = data.journal.filter { PlannerDates.calendar.isDate($0.localDate, inSameDayAs: date) }
             .max { $0.date < $1.date } ?? JournalEntry(date: date)
-        if let record {
-            entry.text = [entry.text, record.title, record.journalText]
+        if let record, record.appearsInJournal, entry.sources?.contains(record.id) != true {
+            entry.text = [entry.text, record.title]
                 .filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.joined(separator: "\n\n")
         }
         return entry
@@ -623,9 +623,21 @@ final class PlannerStore: ObservableObject {
     }
 
     @discardableResult
-    func saveJournal(_ entry: JournalEntry) -> Bool {
+    func saveJournal(_ input: JournalEntry, source: UUID? = nil) -> Bool {
+        var entry = input
+        if entry.day == nil { entry.pinDate() }
         guard !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        if let source {
+            guard data.completions.contains(where: { $0.id == source && $0.appearsInJournal }),
+                  !data.journal.contains(where: { $0.sources?.contains(source) == true }) else {
+                error = "這筆完成紀錄已變更，請重新開啟。"; return false
+            }
+            entry.sources = (entry.sources ?? []) + [source]
+        }
         return commit { document in
+            if let source, let i = document.completions.firstIndex(where: { $0.id == source }) {
+                document.completions[i].addedToJournal = true
+            }
             if let i = document.journal.firstIndex(where: { $0.id == entry.id }) { document.journal[i] = entry }
             else { document.journal.append(entry) }
         }
@@ -704,5 +716,13 @@ final class PlannerStore: ObservableObject {
     func restorePrevious() {
         do { _ = importData(try Data(contentsOf: disk.backup)) }
         catch { self.error = "找不到上一份資料。可選擇資料夾，或重新開始。" }
+    }
+}
+
+extension PlannerStore {
+    func deletionLabel(_ id: UUID, title: String) -> String {
+        guard data.tasks.filter({ $0.title == title }).count > 1, let t = task(id) else { return title }
+        let goal = data.goals.first(where: { $0.id == t.goalID })?.title
+        return [title, t.schedule?.label ?? "待安排", goal, String(id.uuidString.prefix(6))].compactMap { $0 }.joined(separator: " · ")
     }
 }

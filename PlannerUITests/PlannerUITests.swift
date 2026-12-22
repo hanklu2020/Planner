@@ -18,6 +18,7 @@ final class PlannerUITests: XCTestCase {
     @MainActor
     func testCreateGoalTaskScheduleAndComplete() throws {
         let app = XCUIApplication(); app.launch(); prepare(app)
+        app.tabBars.buttons["目標"].tap()
         for name in ["目標", "計畫", "日記", "人脈"] { XCTAssertTrue(app.tabBars.buttons[name].exists) }
         XCTAssertTrue(app.buttons["domain_spiritual"].exists)
         XCTAssertTrue(app.buttons["domain_work"].exists)
@@ -39,7 +40,7 @@ final class PlannerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["任務完成 1/1"].waitForExistence(timeout: 5))
         let attachment = XCTAttachment(screenshot: app.screenshot()); attachment.name = "Goal-task-completed"; attachment.lifetime = .keepAlways; add(attachment)
         app.tabBars.buttons["計畫"].tap()
-        XCTAssertTrue(app.buttons["切換日週月年"].exists)
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "切換期間")).firstMatch.exists)
         app.tabBars.buttons["日記"].tap()
         XCTAssertTrue(app.buttons["寫日記"].exists)
         app.tabBars.buttons["人脈"].tap()

@@ -12,7 +12,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - name: Generate project
         run: xcodegen generate
       - name: Select iPhone simulator
@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
       - name: Generate project
         run: xcodegen generate
       - name: Build iPhone app
@@ -61,14 +61,14 @@ jobs:
           assert info['UIFileSharingEnabled'] is True
           assert info['LSSupportsOpeningDocumentsInPlace'] is True
           assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
-          assert info['CFBundleShortVersionString'] == '2.6.1'
-          assert str(info['CFBundleVersion']) == '261'
+          assert info['CFBundleShortVersionString'] == '3.0.0'
+          assert str(info['CFBundleVersion']) == '300'
           PYTHON
           cd dist
-          /usr/bin/zip -qry Planner-2.6.1.ipa Payload
-          unzip -t Planner-2.6.1.ipa
+          /usr/bin/zip -qry Planner-3.0.0.ipa Payload
+          unzip -t Planner-3.0.0.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Planner-IPA
-          path: dist/Planner-2.6.1.ipa
+          path: dist/Planner-3.0.0.ipa
           if-no-files-found: error

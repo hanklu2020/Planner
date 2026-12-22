@@ -28,7 +28,7 @@ struct SettingsView: View {
                         Button("選擇其他位置") { folderAction = .create }
                     }
                 } header: { Text("資料位置") } footer: {
-                    Text("日記按月份、人脈按人物保存為 Markdown。切換或建立新資料會保留原位置的檔案。重新載入時，無法儲存的修改會另存復原副本。")
+                    Text("使用 SQLite 保存圖文。切換或建立新資料會保留原位置的檔案。重新載入時，無法儲存的修改會另存復原副本。")
                 }
                 Section {
                     BackupControls()
@@ -42,7 +42,7 @@ struct SettingsView: View {
                     Text("資料可讀取時直接開啟；找不到資料時，可選資料夾或重新開始。")
                     Text("點日期快選、多選批次安排；待安排清單可連續安排。縮放或點日期標題切換日／週／月／年。")
                     Text("刪除任務會保留已有的日記與往來。取消完成時，該筆自動完成紀錄會從畫面隱藏。")
-                    Text("Markdown 文字可用一般工具閱讀。保留文件內的識別標記；外部改動後，先重新載入再編輯。")
+                    Text("舊版 Markdown 僅供匯入。原件不會隨新工作區更新。")
                 }.font(.subheadline)
             }
             .disabled(store.loading)
