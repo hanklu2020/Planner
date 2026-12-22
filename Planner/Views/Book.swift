@@ -1,0 +1,161 @@
+import SwiftUI
+import PDFKit
+
+enum Book: Hashable {
+    case journal(String), contacts
+    var name: String {
+        switch self { case .journal(let year): return "Journal-\(year)"
+        case .contacts: return "Contacts" }
+    }
+    func render(_ document: PlannerDocument) throws -> Data {
+        let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
+        let accent = UIColor(red: 0.19, green: 0.39, blue: 0.32, alpha: 1)
+        var failed = false
+        let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            var y: CGFloat = 0
+            var number = 0
+            func begin() {
+                context.beginPage(); y = 80; number += 1
+                let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: accent]
+                ("PLANNER    /    " + name).draw(at: CGPoint(x: 54, y: 36), withAttributes: style)
+                String(number).draw(at: CGPoint(x: 520, y: 790), withAttributes: style)
+                accent.setFill(); UIRectFill(CGRect(x: 54, y: 59, width: 487, height: 0.6))
+            }
+            func text(_ body: String, size: CGFloat = 13, heading: Bool = false) {
+                guard !body.isEmpty else { return }
+                if y > (heading ? 665 : 729) { begin() }
+                let style = NSMutableParagraphStyle(); style.lineSpacing = 6
+                let font = UIFont.systemFont(ofSize: size, weight: heading ? .semibold : .regular)
+                let string = NSAttributedString(string: body, attributes: [.paragraphStyle: style, .font: font, .foregroundColor: heading ? accent : UIColor.black])
+                let setter = CTFramesetterCreateWithAttributedString(string)
+                var start = 0
+                while start < string.length {
+                    if y > 720 { begin() }
+                    let box = CGRect(x: 54, y: 82, width: 487, height: 760-y)
+                    let frame = CTFramesetterCreateFrame(setter, CFRange(location: start, length: 0), CGPath(rect: box, transform: nil), nil)
+                    let count = CTFrameGetVisibleStringRange(frame).length
+                    guard count > 0 else { failed = true; return }
+                    let gc = context.cgContext
+                    gc.saveGState(); gc.textMatrix = .identity
+                    gc.translateBy(x: 0, y: 842); gc.scaleBy(x: 1, y: -1)
+                    CTFrameDraw(frame, gc); gc.restoreGState()
+                    let used = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: start, length: count), nil, CGSize(width: 487, height: 100000), nil)
+                    y += ceil(used.height) + 15
+                    start += count
+                    if start < string.length { begin() }
+                }
+            }
+            begin()
+            switch self {
+            case .journal(let year):
+                let entries = document.journal.filter { $0.calendarDay.hasPrefix(year + "-") }.sorted {
+                    ($0.calendarDay, $0.date, $0.id.uuidString) < ($1.calendarDay, $1.date, $1.id.uuidString)
+                }
+                for entry in entries {
+                    text(PlannerDates.text(entry.localDate, "M 月 d 日   EEEE"), size: 21, heading: true)
+                    for (i, paragraph) in entry.paragraphs.enumerated() {
+                        text(paragraph)
+                        if let photos = entry.images, i < photos.count {
+                            autoreleasepool {
+                                guard let image = UIImage(data: photos[i].jpeg) else { failed = true; return }
+                                let factor = min(487 / image.size.width, 370 / image.size.height)
+                                let w = image.size.width * factor, h = image.size.height * factor
+                                if y+h > 760 { begin() }
+                                image.draw(in: CGRect(x: (595-w)/2, y: y, width: w, height: h))
+                                y += h + 16
+                            }
+                        }
+                    }
+                    y += 16
+                }
+            case .contacts:
+                text("人脈總冊", size: 24, heading: true)
+                for p in document.contacts.sorted(by: { lhs, rhs in
+                    if lhs.archived != rhs.archived { return !lhs.archived }
+                    return (lhs.name, lhs.id.uuidString) < (rhs.name, rhs.id.uuidString)
+                }) {
+                    text(p.name + (p.archived ? "   ·   已封存" : ""), size: 18, heading: true)
+                    let catalog = document.tagCatalog ?? ContactTagCatalog()
+                    var labels = catalog.tags.filter { p.tagIDs?.contains($0.id) == true }.map { catalog.name(for: $0) }
+                    if let birthday = p.birthday { labels.append("生日 " + birthday.title) }
+                    text(labels.joined(separator: "    ·    "), size: 11)
+                    text(p.details)
+                    var events: [(Date, String)] = document.interactions.filter { $0.contactID == p.id }.map { ($0.date, $0.text) }
+                    for r in document.completions where r.isVisible && r.contactIDs.contains(p.id) {
+                        events.append((r.journalDate, r.title))
+                    }
+                    for (date, summary) in events.sorted(by: { $0.0 > $1.0 }) {
+                        text(PlannerDates.text(date, "yyyy.MM.dd") + "     " + summary, size: 12)
+                    }
+                    y += 14
+                }
+            }
+        }
+        guard !failed, let pdf = PDFDocument(data: bytes), pdf.pageCount > 0 else { throw PlannerError.invalidBackup("無法排印完整內容。") }
+        return bytes
+    }
+}
+
+private struct PrintedBook: UIViewRepresentable {
+    let url: URL
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView(); v.autoScales = true; v.document = PDFDocument(url: url)
+        return v
+    }
+    func updateUIView(_ view: PDFView, context: Context) {}
+}
+
+struct BookButton: View {
+    @EnvironmentObject private var store: PlannerStore
+    var journal = false
+    @State private var selected: Book?
+    @State private var file: URL?
+    @State private var busy = false
+    @State private var showing = false
+    private func open(_ book: Book) {
+        busy = true
+        let snapshot = store.data
+        Task {
+            defer { busy = false }
+            do {
+                let url = try await Task.detached(priority: .userInitiated) {
+                    let data = try book.render(snapshot)
+                    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let url = folder.appendingPathComponent(book.name + ".pdf")
+                    try data.write(to: url, options: [.atomic, .completeFileProtection])
+                    return url
+                }.value
+                selected = book; file = url; showing = true
+            } catch { store.error = error.localizedDescription }
+        }
+    }
+    var body: some View {
+        Group {
+            if busy { ProgressView() }
+            else if journal {
+                Menu {
+                    ForEach(Set(store.data.journal.map { String($0.calendarDay.prefix(4)) }).sorted(by: >), id: \.self) { year in
+                        Button("\(year) 年日記 PDF") { open(.journal(year)) }
+                    }
+                } label: { Label("年度 PDF", systemImage: "book.pages") }.disabled(store.data.journal.isEmpty)
+            } else {
+                Button("人脈 PDF", systemImage: "book.pages") { open(.contacts) }
+            }
+        }
+        .sheet(isPresented: $showing, onDismiss: {
+            if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+            file = nil
+        }) {
+            if let file {
+                NavigationStack {
+                    PrintedBook(url: file).navigationTitle(selected?.name ?? "").navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) { Button("完成") { showing = false } }
+                            ToolbarItem(placement: .confirmationAction) { ShareLink(item: file) }
+                        }
+                }
+            }
+        }
+    }
+}

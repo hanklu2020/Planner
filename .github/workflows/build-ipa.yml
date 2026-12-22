@@ -12,7 +12,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        run: |
+          xcodebuild -version
+          curl --retry 2 -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/gen.zip"
+          unzip -qo "$RUNNER_TEMP/gen.zip" -d "$RUNNER_TEMP/tools"
+          dirname "$(find "$RUNNER_TEMP/tools" -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
       - name: Generate project
         run: xcodegen generate
       - name: Select iPhone simulator
@@ -44,7 +48,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
-        run: HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+        run: |
+          xcodebuild -version
+          curl --retry 2 -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/gen.zip"
+          unzip -qo "$RUNNER_TEMP/gen.zip" -d "$RUNNER_TEMP/tools"
+          dirname "$(find "$RUNNER_TEMP/tools" -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
       - name: Generate project
         run: xcodegen generate
       - name: Build iPhone app

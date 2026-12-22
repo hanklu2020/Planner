@@ -99,6 +99,7 @@ struct DomainGoalsView: View {
         NavigationLink { GoalDetailView(goalID: goal.id) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack { Text(goal.title).font(.headline); Spacer(); if goal.status != .active { Text(goal.status.title).font(.caption).foregroundStyle(.secondary) } }
+                if !goal.criteria.isEmpty { Text(goal.criteria).font(.subheadline).lineLimit(2) }
                 Text(store.progress(for: goal.id)).font(.caption).foregroundStyle(.secondary)
                 if let next = store.nextTask(for: goal.id) {
                     Text("下一步：\(next.title) · \(next.schedule?.label ?? "待安排")").font(.caption).foregroundStyle(domain.color).lineLimit(2)
@@ -257,7 +258,8 @@ struct ReviewView: View {
                     Section {
                         Text(goal.title).font(.headline)
                         if !goal.criteria.isEmpty { Text("達成條件：\(goal.criteria)").font(.subheadline) }
-                        Text(store.progress(for: goal.id)).font(.caption).foregroundStyle(.secondary)
+                        if !goal.criteria.isEmpty { Text(goal.criteria).font(.subheadline).lineLimit(2) }
+                Text(store.progress(for: goal.id)).font(.caption).foregroundStyle(.secondary)
                         let tasks = store.tasks(for: goal.id).filter(\.isOpen)
                         if tasks.isEmpty { Label("尚無下一步，請確認達成或加入任務", systemImage: "arrow.right.circle").font(.caption) }
                         ForEach(tasks) { task in

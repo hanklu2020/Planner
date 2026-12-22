@@ -1,8 +1,10 @@
 import SwiftUI
+import PhotosUI
 
 struct JournalView: View {
     @EnvironmentObject private var store: PlannerStore
     @State private var visibleDays = 30
+    @State private var deleting: JournalEntry?
     @State private var editing: JournalDraft?
     @State private var correction: CompletionDateDraft?
     @State private var search = PlannerSearch()
@@ -14,8 +16,8 @@ struct JournalView: View {
         let term = JournalSearchIndex.normalized(search.term)
         let calendar = PlannerDates.calendar
         let entries = Dictionary(grouping: store.journalIndex.entries.values.compactMap { entry, text in
-            (term.isEmpty ? entry.date >= cutoff : text.contains(term)) ? entry : nil
-        }, by: { calendar.startOfDay(for: $0.date) })
+            (term.isEmpty ? entry.localDate >= cutoff : text.contains(term)) ? entry : nil
+        }, by: { calendar.startOfDay(for: $0.localDate) })
         let visibleRecords = store.journalIndex.completions.values.compactMap { entry, text -> (Date, CompletionRecord)? in
             let day = calendar.startOfDay(for: entry.journalDate)
             return (term.isEmpty ? day >= cutoff : text.contains(term)) ? (day, entry) : nil
@@ -34,12 +36,28 @@ struct JournalView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("搜尋", systemImage: "magnifyingglass") { revealSearch(focus: true) }
                 }
+                ToolbarItem(placement: .topBarTrailing) { BookButton(journal: true) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { editing = JournalDraft(entry: store.journalEntry(on: Date())) } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("寫日記")
                 }
             }
-            .sheet(item: $editing) { JournalEditor(initial: $0.entry, completionID: $0.completionID) }
+            .task(id: store.directory) {
+                guard let file = store.draftFile, let bytes = try? Data(contentsOf: file),
+                      let saved = try? JSONDecoder().decode(JournalDraft.self, from: bytes) else { return }
+                if store.data.journal.contains(saved.entry) { try? FileManager.default.removeItem(at: file) }
+                else { editing = saved }
+            }
+            .alert("刪除整篇日記？", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
+                Button("刪除整篇", role: .destructive) {
+                    guard store.data.journal.contains(item) else { store.error = "內容已變動，請重新確認。"; return }
+                    _ = store.commit { $0.journal.removeAll { $0.id == item.id } }
+                }
+                Button("取消", role: .cancel) {}
+            } message: { item in
+                Text("\(item.calendarDay) · \(item.paragraphs.joined().prefix(40))\n下次更新 Drive 原稿及年度 PDF 時也會移除此篇。")
+            }
+            .sheet(item: $editing) { JournalEditor(initial: $0.entry, completionID: $0.completionID, cursor: $0.cursor, offset: $0.offset) }
             .sheet(item: $correction) { CompletionDateEditor(draft: $0) }
         }
     }
@@ -59,9 +77,16 @@ struct JournalView: View {
                     Section(PlannerDates.text(day, "yyyy年 M月d日 EEEE")) {
                         ForEach((entries[day] ?? []).sorted { $0.date < $1.date }) { entry in
                             Button { editing = JournalDraft(entry: entry) } label: {
-                                Text(entry.text).foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
+                                VStack(alignment: .leading, spacing: 10) {
+                                    ForEach(Array(entry.paragraphs.enumerated()), id: \.offset) { i, body in
+                                        if !body.isEmpty { Text(body) }
+                                        if let images = entry.images, i < images.count, let image = UIImage(data: images[i].jpeg) {
+                                            Image(uiImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 8))
+                                        }
+                                    }
+                                }.foregroundStyle(.primary).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 4)
                             }.buttonStyle(.plain)
-                            .swipeActions { Button("刪除", role: .destructive) { _ = store.commit { $0.journal.removeAll { $0.id == entry.id } } } }
+                            .swipeActions(allowsFullSwipe: false) { Button("刪除") { deleting = entry }.tint(.red) }
                         }
                         let finished = (records[day] ?? []).sorted { $0.date < $1.date }
                         if !finished.isEmpty {
@@ -100,7 +125,7 @@ struct JournalView: View {
     }
 
     private var hasEarlier: Bool {
-        store.journalIndex.entries.values.contains { $0.0.date < cutoff }
+        store.journalIndex.entries.values.contains { $0.0.localDate < cutoff }
             || store.journalIndex.completions.values.contains { $0.0.journalDate < cutoff }
     }
 
@@ -193,49 +218,119 @@ private struct CompletionDateEditor: View {
     }
 }
 
-private struct JournalDraft: Identifiable {
+private extension PlannerStore {
+    var draftFile: URL? { directory?.appendingPathComponent(".planner/draft.json") }
+}
+
+private struct JournalDraft: Identifiable, Codable {
     var id: UUID { entry.id }
     let entry: JournalEntry
     var completionID: UUID?
+    var cursor: Int?
+    var offset: CGFloat?
 }
 
 struct JournalEditor: View {
     @EnvironmentObject private var store: PlannerStore
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var book: Notebook
     @State private var value: JournalEntry
+    @State private var picked: PhotosPickerItem?
+    @State private var replacement: PhotosPickerItem?
     @State private var saving = false
+    @State private var finished = false
     private let completionID: UUID?
-    init(initial: JournalEntry, completionID: UUID? = nil) {
+    private let cursor: Int?
+    private let offset: CGFloat?
+    init(initial: JournalEntry, completionID: UUID? = nil, cursor: Int? = nil, offset: CGFloat? = nil) {
         _value = State(initialValue: initial)
+        _book = StateObject(wrappedValue: Notebook(initial))
         self.completionID = completionID
+        self.cursor = cursor; self.offset = offset
+    }
+    private func persist() {
+        guard !finished, let file = store.draftFile else { return }
+        let draft = JournalDraft(entry: book.content(value), completionID: completionID,
+                                 cursor: book.view.selectedRange.location, offset: book.view.contentOffset.y)
+        do { try JSONEncoder().encode(draft).write(to: file, options: [.atomic, .completeFileProtection]) }
+        catch { store.error = "暫時無法保存草稿，請先儲存。" }
+    }
+    private func close() {
+        finished = true
+        if let file = store.draftFile { try? FileManager.default.removeItem(at: file) }
+        dismiss()
+    }
+    private func add(_ item: PhotosPickerItem?, id: UUID? = nil) {
+        guard let item else { return }
+        let range = book.view.selectedRange
+        saving = true
+        Task {
+            defer { saving = false; picked = nil; replacement = nil }
+            do { book.insert(try await Photographs.load(item), at: range, replacing: id) }
+            catch { store.error = error.localizedDescription }
+        }
     }
     var body: some View {
         NavigationStack {
-            Form {
-                DatePicker("日期", selection: $value.date, displayedComponents: .date).disabled(completionID != nil)
-                Picker("內容語言", selection: $value.language) { Text("中文").tag("zh"); Text("English").tag("en") }
-                Section { TextEditor(text: $value.text).frame(minHeight: 250).accessibilityIdentifier("journalText") }
+            VStack(spacing: 6) {
+                HStack {
+                    DatePicker("日期", selection: $value.date, displayedComponents: .date)
+                        .labelsHidden().disabled(completionID != nil)
+                        .onChange(of: value.date) { _, _ in value.pinDate() }
+                    Spacer()
+                    Picker("內容語言", selection: $value.language) { Text("中文").tag("zh"); Text("English").tag("en") }
+                }
+                Divider()
+                WritingPage(book: book)
+                HStack(spacing: 18) {
+                    PhotosPicker(selection: $picked, matching: .images) { Label("插圖", systemImage: "photo") }
+                    if book.moving != nil {
+                        Button("移到游標") { book.moveHere() }
+                        Button("取消移動") { book.moving = nil }
+                    } else if let id = book.selected {
+                        PhotosPicker(selection: $replacement, matching: .images) { Text("換圖") }
+                        Button("移圖") { book.moving = id }
+                    } else if book.view.textStorage.length > 0 {
+                        Text("游標放在照片旁可換圖").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if saving { ProgressView() }
+                }.frame(minHeight: 44)
+            }.padding(.horizontal, 20).disabled(saving)
+            .onAppear {
+                DispatchQueue.main.async {
+                    book.view.becomeFirstResponder()
+                    if let cursor { book.view.selectedRange = NSRange(location: min(cursor, book.view.textStorage.length), length: 0) }
+                    if let offset { book.view.setContentOffset(CGPoint(x: 0, y: offset), animated: false) }
+                }
             }
+            .onChange(of: phase) { _, state in if state != .active { persist() } }
+            .onChange(of: value) { _, _ in persist() }
+            .task(id: book.revision) {
+                try? await Task.sleep(for: .milliseconds(450))
+                if !Task.isCancelled { persist() }
+            }
+            .onChange(of: picked) { _, item in add(item) }
+            .onChange(of: replacement) { _, item in add(item, id: book.selected) }
             .plannerErrors()
             .navigationTitle("寫日記").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { close() }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
                         saving = true
                         Task {
                             defer { saving = false }
-                            guard store.saveJournal(value) else { return }
+                            guard store.saveJournal(book.content(value), source: completionID) else { return }
                             await store.flush()
-                            guard !store.saveFailed else { return }
-                            if let completionID { store.finishJournalAddition(completionID) }
-                            dismiss()
+                            if !store.saveFailed { close() }
                         }
-                    }.disabled(saving || value.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }.disabled(saving || book.view.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .accessibilityIdentifier("saveJournal")
                 }
             }
-            .interactiveDismissDisabled(saving)
+            .interactiveDismissDisabled()
         }
     }
 }

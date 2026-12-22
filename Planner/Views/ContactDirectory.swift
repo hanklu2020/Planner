@@ -114,7 +114,7 @@ struct ContactsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { controls }
+            .toolbar { controls; ToolbarItem(placement: .topBarTrailing) { BookButton() } }
             .navigationDestination(for: ContactRoute.self, destination: destination)
             .sheet(item: $editing) { ContactEditor(initial: $0, isNew: true) { push(.person($0)) } }
             .sheet(isPresented: $newCategory) { TagCategoryEditor() }

@@ -99,6 +99,9 @@ struct ContactPeopleList: View {
 
     private func personLabel(_ person: Contact, date: Date?) -> some View {
         HStack(spacing: 14) {
+            if let bytes = person.avatar, let image = UIImage(data: bytes) {
+                Image(uiImage: image).resizable().frame(width: 40, height: 40).clipShape(Circle()).accessibilityHidden(true)
+            }
             if let date {
                 Text(PlannerDates.text(date, "M/d")).monospacedDigit().font(.subheadline)
                     .foregroundStyle(Color.plannerAccent).frame(minWidth: 36, alignment: .leading)

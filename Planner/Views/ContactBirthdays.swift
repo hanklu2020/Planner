@@ -67,6 +67,7 @@ struct ContactEditor: View {
         NavigationStack {
             Form {
                 Section {
+                    PortraitPicker(data: $value.avatar)
                     TextField("姓名", text: $value.name).focused($nameFocused)
                         .submitLabel(.done).onSubmit(submit).accessibilityIdentifier("contactName")
                     if isNew { DisclosureGroup("更多資料", isExpanded: $more) { fields } }
