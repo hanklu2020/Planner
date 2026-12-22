@@ -335,9 +335,12 @@ final class PlannerStore: ObservableObject {
         }), pendingGoalID == id { pendingGoalID = nil }
     }
 
-    func deleteTask(_ id: UUID) {
-        let goalID = task(id)?.goalID
-        if commit({ $0.tasks.removeAll { $0.id == id } }), pendingGoalID == goalID { pendingGoalID = nil }
+    @discardableResult
+    func deleteTask(_ id: UUID) -> Bool {
+        guard let task = task(id) else { return true }
+        guard commit({ $0.tasks.removeAll { $0.id == id } }) else { return false }
+        if pendingGoalID == task.goalID { pendingGoalID = nil }
+        return true
     }
 
     private static func appendOrder(in document: PlannerDocument, schedule: Schedule?) -> Int {

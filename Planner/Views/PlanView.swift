@@ -119,6 +119,7 @@ struct PlanView: View {
                 taskList(rows, scope: scope)
             }
             .background(Color(uiColor: .systemGroupedBackground))
+            .confirmsTaskDeletion()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .safeAreaInset(edge: .bottom, spacing: 0) {

@@ -72,6 +72,7 @@ struct ContactDetailView: View {
                     }
                 }
             }
+            .confirmsTaskDeletion()
             .navigationTitle(contact.name).navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {

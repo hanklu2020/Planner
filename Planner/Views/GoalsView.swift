@@ -216,6 +216,7 @@ struct GoalDetailView: View {
                     }
                 }
             }
+            .confirmsTaskDeletion()
             .environment(\.editMode, $taskOrder)
             .navigationTitle("目標內容").navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -283,6 +284,7 @@ struct ReviewView: View {
                     } header: { Text(goal.domainTitle) }
                 }
             }
+            .confirmsTaskDeletion()
             .plannerErrors()
             .navigationTitle("回顧").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }

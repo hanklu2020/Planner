@@ -47,6 +47,52 @@ final class PlannerUITests: XCTestCase {
     }
 
     @MainActor
+    func testTaskSwipeDeletionKeepsNeighborAndHonorsCancel() {
+        let app = XCUIApplication(); app.launch(); prepare(app)
+        app.tabBars.buttons["計畫"].tap()
+        app.buttons["filter_待安排"].tap()
+        let suffix = String(UUID().uuidString.prefix(4))
+        let target = "Delete this task \(suffix)"
+        let neighbor = "Keep this task \(suffix)"
+        for title in [target, neighbor] {
+            app.buttons["新增任務"].tap()
+            let field = app.textFields["taskTitle"]
+            field.tap()
+            field.typeText(title)
+            app.buttons["saveTask"].tap()
+        }
+
+        let targetRow = app.staticTexts[target]
+        let neighborRow = app.staticTexts[neighbor]
+        XCTAssertTrue(targetRow.waitForExistence(timeout: 5))
+        XCTAssertTrue(neighborRow.exists)
+
+        func showConfirmation(for row: XCUIElement, title: String) -> XCUIElement {
+            row.swipeLeft()
+            app.buttons["刪除"].tap()
+            let alert = app.alerts["刪除任務？"]
+            XCTAssertTrue(alert.waitForExistence(timeout: 5))
+            XCTAssertTrue(alert.staticTexts[title].exists)
+            return alert
+        }
+
+        showConfirmation(for: targetRow, title: target).buttons["取消"].tap()
+        XCTAssertTrue(targetRow.exists)
+        XCTAssertTrue(neighborRow.exists)
+
+        showConfirmation(for: targetRow, title: target).buttons["刪除任務"].tap()
+        let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: targetRow)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        XCTAssertTrue(neighborRow.exists)
+        XCTAssertEqual(app.state, .runningForeground)
+
+        showConfirmation(for: neighborRow, title: neighbor).buttons["刪除任務"].tap()
+        let neighborRemoved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: neighborRow)
+        XCTAssertEqual(XCTWaiter.wait(for: [neighborRemoved], timeout: 5), .completed)
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    @MainActor
     func testUnplannedBulkAndContinuousScheduling() throws {
         let app = XCUIApplication(); app.launch(); prepare(app)
         app.tabBars.buttons["計畫"].tap()

@@ -21,15 +21,15 @@ jobs:
       - name: Generate project
         run: xcodegen generate
       - name: Select iPhone simulator
-        if: inputs.run_tests == true
+        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: |
           SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for group in data["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           echo "PLANNER_SIMULATOR_ID=$SIMULATOR_ID" >> "$GITHUB_ENV"
       - name: Compile simulator app and tests
-        if: inputs.run_tests == true
+        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO build-for-testing
       - name: Unit and iPhone UI tests
-        if: inputs.run_tests == true
+        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
       - name: Build iPhone app
         run: |
@@ -45,14 +45,14 @@ jobs:
           assert info['UIFileSharingEnabled'] is True
           assert info['LSSupportsOpeningDocumentsInPlace'] is True
           assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
-          assert info['CFBundleShortVersionString'] == '2.6.0'
-          assert str(info['CFBundleVersion']) == '260'
+          assert info['CFBundleShortVersionString'] == '2.6.1'
+          assert str(info['CFBundleVersion']) == '261'
           PYTHON
           cd dist
-          /usr/bin/zip -qry Planner-2.6.0.ipa Payload
-          unzip -t Planner-2.6.0.ipa
+          /usr/bin/zip -qry Planner-2.6.1.ipa Payload
+          unzip -t Planner-2.6.1.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Planner-IPA
-          path: dist/Planner-2.6.0.ipa
+          path: dist/Planner-2.6.1.ipa
           if-no-files-found: error

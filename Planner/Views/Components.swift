@@ -60,8 +60,48 @@ enum TaskScheduleDisplay: Equatable {
     case standard, compact, attention
 }
 
+private struct TaskDeletion {
+    let id: UUID
+    let title: String
+}
+
+private struct TaskDeletionAction: EnvironmentKey {
+    static let defaultValue: ((TaskDeletion) -> Void)? = nil
+}
+
+private struct TaskDeletionConfirmation: ViewModifier {
+    @EnvironmentObject private var store: PlannerStore
+    @State private var pending: TaskDeletion?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.taskDeletion, { request in pending = request })
+            .alert("刪除任務？", isPresented: Binding(
+                get: { pending != nil },
+                set: { if !$0 { pending = nil } }
+            ), presenting: pending) { request in
+                Button("刪除任務", role: .destructive) { store.deleteTask(request.id) }
+                Button("取消", role: .cancel) { }
+            } message: { request in
+                Text(request.title)
+            }
+    }
+}
+
+private extension EnvironmentValues {
+    var taskDeletion: ((TaskDeletion) -> Void)? {
+        get { self[TaskDeletionAction.self] }
+        set { self[TaskDeletionAction.self] = newValue }
+    }
+}
+
+extension View {
+    func confirmsTaskDeletion() -> some View { modifier(TaskDeletionConfirmation()) }
+}
+
 struct TaskRow: View {
     @EnvironmentObject private var store: PlannerStore
+    @Environment(\.taskDeletion) private var requestDeletion
     let task: PlannerTask
     var selecting = false
     var selected = false
@@ -72,7 +112,6 @@ struct TaskRow: View {
     @State private var editing: TaskPresentation?
     @State private var scheduling = false
     @State private var expanded = false
-    @State private var confirmDelete = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -116,7 +155,13 @@ struct TaskRow: View {
                     focusAction
                 }
                 Button("編輯任務", systemImage: "pencil") { editing = TaskPresentation(task: task) }
-                Button(role: .destructive) { confirmDelete = true } label: { Label("刪除任務", systemImage: "trash") }
+                if let requestDeletion {
+                    Button(role: .destructive) {
+                        requestDeletion(TaskDeletion(id: task.id, title: task.title))
+                    } label: {
+                        Label("刪除任務", systemImage: "trash")
+                    }
+                }
             }
         }
         .swipeActions(edge: .leading, allowsFullSwipe: false) {
@@ -126,11 +171,11 @@ struct TaskRow: View {
             }
         }
         .swipeActions(allowsFullSwipe: false) {
-            if !selecting { Button("刪除", role: .destructive) { confirmDelete = true } }
-        }
-        .alert("刪除任務？", isPresented: $confirmDelete) {
-            Button("刪除任務", role: .destructive) { store.deleteTask(task.id) }
-            Button("取消", role: .cancel) { }
+            if !selecting, let requestDeletion {
+                // A destructive swipe role can hide the row before the user confirms.
+                Button("刪除") { requestDeletion(TaskDeletion(id: task.id, title: task.title)) }
+                    .tint(.red)
+            }
         }
         .sheet(item: $editing) { TaskEditor(initial: $0.task, completionDay: completionDay) }
         .sheet(isPresented: $scheduling) { SchedulePicker(taskIDs: [task.id]) }
@@ -301,8 +346,10 @@ struct TaskEditor: View {
                 }
             }
             .alert("刪除任務？", isPresented: $confirmDelete) {
-                Button("刪除任務", role: .destructive) { store.deleteTask(value.id); dismiss() }
+                Button("刪除任務", role: .destructive) { if store.deleteTask(value.id) { dismiss() } }
                 Button("取消", role: .cancel) { }
+            } message: {
+                Text(store.task(value.id)?.title ?? value.title)
             }
             .environment(\.editMode, .constant(sortingSteps ? .active : .inactive))
             .plannerErrors()
