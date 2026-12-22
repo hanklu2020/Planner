@@ -1,18 +1,13 @@
 name: Build Planner IPA
 on:
   workflow_dispatch:
-    inputs:
-      run_tests:
-        description: Run the simulator test suite
-        type: boolean
-        default: false
   push:
     branches: ['codex/planner-*']
 permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -21,21 +16,37 @@ jobs:
       - name: Generate project
         run: xcodegen generate
       - name: Select iPhone simulator
-        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: |
           SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for group in data["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           echo "PLANNER_SIMULATOR_ID=$SIMULATOR_ID" >> "$GITHUB_ENV"
       - name: Compile simulator app and tests
-        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO build-for-testing
       - name: iPhone simulator tests
-        if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: |
-          tests=()
-          if [[ "${{ github.event_name }}" == "push" ]]; then
-            tests+=("-only-testing:PlannerUITests/PlannerUITests/testAttentionSwipeDeletionKeepsNeighborAndHonorsCancel")
-          fi
-          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO "${tests[@]}" test-without-building
+          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
+          xcrun xcresulttool get test-results summary --path TestResults.xcresult > summary.json
+          python3 - <<'PYTHON'
+          import json
+          result = json.load(open('summary.json'))
+          print(result)
+          assert result['passedTests'] > 0 and result['failedTests'] == 0
+          PYTHON
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Simulator-results
+          path: |
+            TestResults.xcresult
+            summary.json
+  package:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
       - name: Build iPhone app
         run: |
           xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
