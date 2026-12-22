@@ -163,7 +163,9 @@ final class FolderSession {
             defer { if scoped { parent.stopAccessingSecurityScopedResource() } }
             let folder = parent.appendingPathComponent("Planner備份-\(PlannerDates.text(Date(), "yyyyMMdd-HHmmss"))-\(UUID().uuidString.prefix(6))", isDirectory: true)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            try SQLiteVault(directory: folder).save(document)
+            let backup = SQLiteVault(directory: folder)
+            try backup.save(document)
+            guard try backup.load() == document else { throw PlannerError.invalidBackup("工作區備份未能通過讀回驗證。") }
             try Data("Planner backup".utf8).write(to: folder.appendingPathComponent(".planner/backup.marker"), options: .atomic)
             return folder
         }

@@ -240,6 +240,7 @@ struct JournalEditor: View {
     @State private var replacement: PhotosPickerItem?
     @State private var saving = false
     @State private var finished = false
+    @State private var discarding = false
     private let completionID: UUID?
     private let cursor: Int?
     private let offset: CGFloat?
@@ -320,7 +321,9 @@ struct JournalEditor: View {
             .plannerErrors()
             .navigationTitle("寫日記").navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { close() }.disabled(saving) }
+                ToolbarItem(placement: .cancellationAction) { Button("取消") {
+                    if book.revision > 0 || cursor != nil { discarding = true } else { close() }
+                }.disabled(saving) }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
                         saving = true
@@ -334,7 +337,37 @@ struct JournalEditor: View {
                         .accessibilityIdentifier("saveJournal")
                 }
             }
+            .confirmationDialog("放棄未儲存的草稿？", isPresented: $discarding, titleVisibility: .visible) {
+                Button("放棄草稿", role: .destructive) { close() }
+                Button("繼續編輯", role: .cancel) {}
+            }
             .interactiveDismissDisabled()
+        }
+    }
+}
+
+/// Shared by the completed task and the person's timeline.
+struct StoryLink: View {
+    @EnvironmentObject private var store: PlannerStore
+    let record: CompletionRecord
+    @State private var draft: JournalDraft?
+    private var existing: JournalEntry? {
+        store.data.journal.first { $0.sources?.contains(record.id) == true }
+    }
+    var body: some View {
+        let entry = existing
+        if entry != nil || record.appearsInJournal {
+            Button {
+                if let file = store.draftFile, FileManager.default.fileExists(atPath: file.path) {
+                    store.error = "請先到日記接續或取消未完成的草稿。"; return
+                }
+                if let entry { draft = JournalDraft(entry: entry) }
+                else { draft = JournalDraft(entry: store.journalEntry(adding: record), completionID: record.id) }
+            } label: {
+                Label(entry == nil ? "加入日記" : "讀這篇日記", systemImage: entry == nil ? "book.closed" : "book")
+            }
+            .buttonStyle(.borderless).font(.subheadline)
+            .sheet(item: $draft) { JournalEditor(initial: $0.entry, completionID: $0.completionID) }
         }
     }
 }

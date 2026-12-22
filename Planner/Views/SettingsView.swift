@@ -33,8 +33,10 @@ struct SettingsView: View {
                 CloudPanel()
                 Section {
                     BackupControls()
+                    Button("另存完整工作區", systemImage: "externaldrive") { folderAction = .backup }
+                        .disabled(store.recoveryRequired)
                 } header: { Text("備份與還原") } footer: {
-                    Text("備份請選另一個位置。刪除 App 可能一併移除「我的 iPhone／Planner」中的檔案；重要內容請另外保存。ZIP 還原前會先預覽，並保留目前的資料。")
+                    Text("圖文超過 ZIP 上限時請另存完整工作區。備份含本機大頭照，請選私人位置。刪除 App 可能一併移除「我的 iPhone／Planner」中的檔案；重要內容請另外保存。ZIP 還原前會先預覽，並保留目前的資料。")
                 }
                 Section {
                     Button("清空目標與計畫", role: .destructive) { clearPlans = true }.disabled(store.recoveryRequired)

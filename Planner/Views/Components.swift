@@ -138,6 +138,10 @@ struct TaskRow: View {
                     }
                 }
             }
+            if task.isDone && !selecting,
+               let record = store.data.completions.last(where: { $0.taskID == task.id && $0.isVisible }) {
+                StoryLink(record: record).padding(.leading, 43)
+            }
             if expanded && !selecting {
                 ForEach(task.steps) { step in
                     Button { store.toggleStep(task.id, stepID: step.id, completedOn: completionDay) } label: {

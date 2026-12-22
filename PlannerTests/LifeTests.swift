@@ -117,4 +117,30 @@ final class LifeTests: XCTestCase {
         XCTAssertThrowsError(try Edition.pack(doc))
         XCTAssertThrowsError(try Edition.restore([:]))
     }
+
+    func testAnnualMixedBookAndLargeParagraph() throws {
+        let first = try XCTUnwrap(PlannerDates.date(forDay: "2026-01-01"))
+        let photo = try jpeg(.systemIndigo)
+        var d = PlannerDocument()
+        for i in 0..<365 {
+            let day = PlannerDates.shifted(first, .day, by: i)
+            var entry = JournalEntry(date: day, text: "Morning / 朝 / 早上\n\u{fffc}\n傍晚的散步。", images: [JournalImage(jpeg: photo)])
+            if i % 13 == 0 {
+                entry.text += "\u{fffc}\nNotes"
+                entry.images?.append(JournalImage(jpeg: photo))
+            }
+            entry.pinDate()
+            d.journal.append(entry)
+        }
+        d.journal.append(JournalEntry(date: first, text: String(repeating: "春夏秋冬 · 一年四季\n", count: 150)))
+        let data = try Book.journal("2026").render(d)
+        let pdf = try XCTUnwrap(PDFDocument(data: data))
+        XCTAssertGreaterThan(pdf.pageCount, 60)
+        XCTAssertNotNil(pdf.page(at: pdf.pageCount-1))
+        let parts = Edition(d).sources
+        XCTAssertEqual(parts.count, 13)
+        let restored = try Edition.restore(parts.mapValues { try Edition.unpack(Edition.pack($0)) })
+        XCTAssertEqual(Set(restored.journal.map(\.id)), Set(d.journal.map(\.id)))
+        print("Annual sample: \(pdf.pageCount) pages, \(data.count) bytes, \(restored.journal.count) entries")
+    }
 }

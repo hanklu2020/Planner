@@ -82,56 +82,34 @@ struct CompletionRow: View {
 struct VaultBrowserView: View {
     @EnvironmentObject private var store: PlannerStore
     @Environment(\.dismiss) private var dismiss
-    @State private var files: [URL] = []
-    @State private var failure: String?
+    @State private var size = ""
     var body: some View {
         NavigationStack {
             List {
-                if let failure { Text(failure).foregroundStyle(.red) }
-                if files.isEmpty && failure == nil { Text("寫下日記或新增聯絡人後，Markdown 檔案就會出現在這裡。").foregroundStyle(.secondary) }
-                ForEach(files, id: \.self) { file in
-                    NavigationLink { MarkdownPreview(file: file, root: store.directory!) } label: {
-                        Label(file.lastPathComponent, systemImage: "doc.text")
-                    }
+                Section("本機工作區") {
+                    LabeledContent("SQLite", value: size)
+                    LabeledContent("日記", value: String(store.data.journal.count))
+                    LabeledContent("插圖", value: String(store.data.journal.reduce(0) { $0 + ($1.images?.count ?? 0) }))
+                    LabeledContent("本機大頭照", value: String(store.data.contacts.filter { $0.avatar != nil }.count))
                 }
+                Section("預覽與列印") {
+                    BookButton(journal: true)
+                    BookButton()
+                }
+                Section {
+                    Text("完整工作區包含照片與任務。還原時請選取整個備份資料夾。Google Drive 副本僅含圖文日記及人脈文字。")
+                }.font(.footnote)
             }.navigationTitle("資料檔案").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
                 .task {
                     await store.flush()
                     guard let root = store.directory else { return }
-                    do {
-                        files = try await Task.detached(priority: .userInitiated) {
-                            let scope = root.startAccessingSecurityScopedResource()
-                            defer { if scope { root.stopAccessingSecurityScopedResource() } }
-                            return try ["Journal", "Contacts", "日記", "人脈"].flatMap { folder -> [URL] in
-                                let url = root.appendingPathComponent(folder)
-                                guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-                                return try FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil).filter { $0.pathExtension == "md" }
-                            }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-                        }.value
-                    } catch { failure = error.localizedDescription }
+                    let scope = root.startAccessingSecurityScopedResource()
+                    defer { if scope { root.stopAccessingSecurityScopedResource() } }
+                    if let bytes = try? SQLiteVault(directory: root).file.resourceValues(forKeys: [.fileSizeKey]).fileSize {
+                        size = ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
+                    } else { size = "無法讀取" }
                 }
         }
-    }
-}
-
-private struct MarkdownPreview: View {
-    let file: URL
-    let root: URL
-    @State private var content = ""
-    var body: some View {
-        ScrollView { Text(content).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding(18) }
-            .navigationTitle(file.lastPathComponent).navigationBarTitleDisplayMode(.inline)
-            .task {
-                do {
-                    let root = root, file = file
-                    content = try await Task.detached(priority: .userInitiated) {
-                        let scope = root.startAccessingSecurityScopedResource()
-                        defer { if scope { root.stopAccessingSecurityScopedResource() } }
-                        let raw = try String(contentsOf: file, encoding: .utf8)
-                        return raw.components(separatedBy: "\n").filter { !$0.hasPrefix("<!-- Planner") && !$0.hasPrefix("<!-- planner:") && !$0.hasPrefix("<!-- /planner:") }.joined(separator: "\n")
-                    }.value
-                } catch { content = "無法讀取：\(error.localizedDescription)" }
-            }
     }
 }

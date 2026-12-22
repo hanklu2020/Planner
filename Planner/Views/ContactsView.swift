@@ -48,6 +48,7 @@ struct ContactDetailView: View {
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(PlannerDates.text(value.date, "yyyy/M/d") + " · 已完成任務").font(.caption).foregroundStyle(.secondary)
                                 CompletionRow(record: value)
+                                StoryLink(record: value)
                             }
                         }
                     }
@@ -94,7 +95,7 @@ struct ContactDetailView: View {
                         Task { await store.flush(); if !store.saveFailed { dismiss() } }
                     }
                 }
-            } message: { Text("將刪除此人的 Markdown 與往來，並從任務解除聯絡人連結。") }
+            } message: { Text("將刪除此人的資料、大頭照與往來，並從任務解除聯絡人連結。") }
             .sheet(isPresented: $edit) { ContactEditor(initial: contact) }
             .sheet(isPresented: $birthdayEditor) { BirthdayQueue(ids: [contactID]) }
             .sheet(item: $tagPicker) { TagBatchPicker(batch: $0) }
