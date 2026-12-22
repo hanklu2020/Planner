@@ -47,10 +47,14 @@ final class PlannerUITests: XCTestCase {
     }
 
     @MainActor
-    func testTaskSwipeDeletionKeepsNeighborAndHonorsCancel() {
+    func testAttentionSwipeDeletionKeepsNeighborAndHonorsCancel() {
         let app = XCUIApplication(); app.launch(); prepare(app)
         app.tabBars.buttons["計畫"].tap()
-        app.buttons["filter_待安排"].tap()
+        let previousPeriod = app.buttons["上一期間"]
+        if !previousPeriod.isHittable {
+            app.buttons.matching(NSPredicate(format: "label ENDSWITH %@", "，切換期間")).firstMatch.tap()
+        }
+        previousPeriod.tap()
         let suffix = String(UUID().uuidString.prefix(4))
         let target = "Delete this task \(suffix)"
         let neighbor = "Keep this task \(suffix)"
@@ -61,6 +65,7 @@ final class PlannerUITests: XCTestCase {
             field.typeText(title)
             app.buttons["saveTask"].tap()
         }
+        app.buttons["filter_待處理"].tap()
 
         let targetRow = app.staticTexts[target]
         let neighborRow = app.staticTexts[neighbor]

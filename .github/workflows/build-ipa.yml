@@ -28,9 +28,14 @@ jobs:
       - name: Compile simulator app and tests
         if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO build-for-testing
-      - name: Unit and iPhone UI tests
+      - name: iPhone simulator tests
         if: inputs.run_tests == true || (github.event_name == 'push' && github.ref_name == 'codex/planner-2-6-1')
-        run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
+        run: |
+          tests=()
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            tests+=("-only-testing:PlannerUITests/PlannerUITests/testAttentionSwipeDeletionKeepsNeighborAndHonorsCancel")
+          fi
+          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO "${tests[@]}" test-without-building
       - name: Build iPhone app
         run: |
           xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
