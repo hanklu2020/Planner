@@ -38,9 +38,15 @@ struct Drive {
     static let failure = PlannerError.invalidBackup("雲端版本、權限或資料不一致。已停止更新，保留本機修改。")
     private static let folderType = "application/vnd.google-apps.folder"
     private static let fields = "id,name,mimeType,parents,ownedByMe,shared,trashed,version,appProperties"
-    private let session = URLSession(configuration: .ephemeral)
+    typealias Transport = (URLRequest) async throws -> (Data, URLResponse)
+    private let transport: Transport
     let token: String
     let client: String
+    init(token: String, client: String, transport: Transport? = nil) {
+        let session = URLSession(configuration: .ephemeral)
+        self.token = token; self.client = client
+        self.transport = transport ?? { request in try await session.data(for: request) }
+    }
     private struct File: Decodable {
         let id: String
         let name: String
@@ -75,7 +81,7 @@ struct Drive {
         req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         req.setValue(type, forHTTPHeaderField: "Content-Type")
         if let match { req.setValue(match, forHTTPHeaderField: "If-Match") }
-        let (bytes, response) = try await session.data(for: req)
+        let (bytes, response) = try await transport(req)
         guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
             if (response as? HTTPURLResponse)?.statusCode == 401 { throw PlannerError.invalidBackup("請重新登入 Google。") }
             throw Self.failure
@@ -166,7 +172,21 @@ struct Drive {
         if let receipt {
             guard receipt.owner == owner, receipt.client == client, existing?.id == receipt.root else { throw Self.failure }
             let (loaded, current) = try await readIndex(receipt.root, owner: owner)
-            guard current.id == receipt.index, current.version == receipt.version else { throw Self.failure }
+            guard current.id == receipt.index else { throw Self.failure }
+            if current.version != receipt.version {
+                // A lost acknowledgement can only be adopted if every source is identical.
+                let local = Edition(doc).sources
+                let stored = loaded.items.filter { $0.key.hasSuffix(".sqlite") }
+                guard Set(local.keys) == Set(stored.keys) else { throw Self.failure }
+                for (key, value) in local {
+                    guard try Edition.hash(value) == stored[key]?.source else { throw Self.failure }
+                }
+                for (name, item) in loaded.items {
+                    _ = try await checked(item.id, name, loaded.folder(name), version: item.version)
+                }
+                return DriveReceipt(root: loaded.root, owner: owner, index: current.id, version: current.version,
+                                    date: loaded.timestamp, client: client)
+            }
             index = loaded
         } else {
             guard existing == nil else { throw PlannerError.invalidBackup("已有雲端原稿，請先還原檢查。禁止用新工作區覆寫。") }
@@ -200,6 +220,9 @@ struct Drive {
             guard verified == bytes else { throw Self.failure }
             next[name] = DriveIndex.Item(id: uploaded.id, version: uploaded.version, source: hash, digest: SQLiteVault.digest(bytes))
         }
+        if let receipt, next.count == previous.count, next.allSatisfy({ previous[$0.key]?.id == $0.value.id }) {
+            return receipt
+        }
         index.items = next; index.timestamp = Date()
         try index.validate()
         _ = try await checked(index.root, "Planner", home)
@@ -210,7 +233,7 @@ struct Drive {
         let file: File
         if let receipt {
             let (_, tag) = try await checked(receipt.index, "Planner.json", index.root, version: receipt.version)
-            guard let tag else { throw Self.failure }
+            guard let tag, !tag.isEmpty else { throw Self.failure }
             let (response, _) = try await request("files/" + receipt.index, ["uploadType": "media", "fields": Self.fields],
                                                    method: "PATCH", data: bytes, match: tag, upload: true)
             file = try JSONDecoder().decode(File.self, from: response)

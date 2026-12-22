@@ -24,7 +24,7 @@ final class CloudSync: ObservableObject {
         }
     }
     func schedule(_ store: PlannerStore) {
-        guard let receipt else { return }
+        guard let receipt, !busy else { return }
         pending = true
         job?.cancel()
         guard automatic else { return }
@@ -57,7 +57,7 @@ final class CloudSync: ObservableObject {
                 guard generation == stamp else { return }
                 receipt = result
                 pending = store.data != snapshot
-                if pending { schedule(store) }
+                if pending { Task { self.schedule(store) } }
                 message = pending ? "新修改仍待上傳。" : "已驗證原稿與 PDF。"
             case .restore:
                 let restored = try await drive.restore()

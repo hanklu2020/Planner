@@ -22,26 +22,40 @@ jobs:
       - name: Select iPhone simulator
         run: |
           SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for group in data["devices"].values() for d in group if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$SIMULATOR_ID"
           echo "PLANNER_SIMULATOR_ID=$SIMULATOR_ID" >> "$GITHUB_ENV"
       - name: Compile simulator app and tests
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO build-for-testing
-      - name: iPhone simulator tests
+      - name: Unit, migration, publication and restore tests
         run: |
-          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -resultBundlePath TestResults.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
-          xcrun xcresulttool get test-results summary --path TestResults.xcresult > summary.json
+          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -only-testing:PlannerTests -resultBundlePath PlannerTests.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
+          xcrun xcresulttool get test-results summary --path PlannerTests.xcresult > PlannerTests.json
           python3 - <<'PYTHON'
           import json
-          result = json.load(open('summary.json'))
+          result = json.load(open('PlannerTests.json'))
           print(result)
-          assert result['passedTests'] > 0 and result['failedTests'] == 0
+          assert result['passedTests'] >= 39 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
+          PYTHON
+      - name: iPhone interface and deletion tests
+        if: always() && !cancelled()
+        run: |
+          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -only-testing:PlannerUITests -resultBundlePath PlannerUITests.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
+          xcrun xcresulttool get test-results summary --path PlannerUITests.xcresult > PlannerUITests.json
+          python3 - <<'PYTHON'
+          import json
+          result = json.load(open('PlannerUITests.json'))
+          print(result)
+          assert result['passedTests'] >= 3 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Simulator-results
           path: |
-            TestResults.xcresult
-            summary.json
+            PlannerTests.xcresult
+            PlannerUITests.xcresult
+            PlannerTests.json
+            PlannerUITests.json
   package:
     runs-on: macos-15-intel
     timeout-minutes: 25

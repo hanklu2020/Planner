@@ -6,6 +6,10 @@ struct Edition {
     let books: [String: PlannerDocument]
     static let contacts = "Contacts.sqlite"
     static let maintenanceEnabled = false
+    static func eligible(_ entry: JournalEntry, today: Date, restored: Bool, currentSource: Bool,
+                         currentPDF: Bool, allPhotos: Bool, pending: Bool, editing: Bool) -> Bool {
+        entry.age(on: today) > 31 && restored && currentSource && currentPDF && allPhotos && !pending && !editing
+    }
 
     init(_ snapshot: PlannerDocument) {
         var people = PlannerDocument()

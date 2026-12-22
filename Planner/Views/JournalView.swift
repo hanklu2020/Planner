@@ -244,7 +244,11 @@ struct JournalEditor: View {
     private let cursor: Int?
     private let offset: CGFloat?
     init(initial: JournalEntry, completionID: UUID? = nil, cursor: Int? = nil, offset: CGFloat? = nil) {
-        _value = State(initialValue: initial)
+        var display = initial
+        if initial.day != nil, !PlannerDates.calendar.isDate(initial.localDate, inSameDayAs: initial.date) {
+            display.date = initial.localDate
+        }
+        _value = State(initialValue: display)
         _book = StateObject(wrappedValue: Notebook(initial))
         self.completionID = completionID
         self.cursor = cursor; self.offset = offset

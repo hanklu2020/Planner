@@ -104,6 +104,12 @@ final class LifeTests: XCTestCase {
         var entry = JournalEntry(date: start, text: "故事")
         entry.pinDate()
         for n in 30...32 { XCTAssertEqual(entry.age(on: PlannerDates.shifted(start, .day, by: n)), n) }
+        func eligible(_ days: Int, _ photos: Bool) -> Bool {
+            Edition.eligible(entry, today: PlannerDates.shifted(start, .day, by: days), restored: true,
+                             currentSource: true, currentPDF: true, allPhotos: photos, pending: false, editing: false)
+        }
+        XCTAssertFalse(eligible(30, true)); XCTAssertFalse(eligible(31, true))
+        XCTAssertFalse(eligible(32, false)); XCTAssertTrue(eligible(32, true))
         XCTAssertFalse(Edition.maintenanceEnabled)
         var doc = PlannerDocument()
         entry.images = [JournalImage(jpeg: Data())]

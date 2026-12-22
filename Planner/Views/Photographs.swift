@@ -128,6 +128,9 @@ private final class InlinePhoto: NSTextAttachment {
         return entry
     }
     func textViewDidChange(_ textView: UITextView) { revision += 1; textViewDidChangeSelection(textView) }
+    func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        !text.contains("\u{fffc}")
+    }
     func textViewDidChangeSelection(_ textView: UITextView) {
         let cursor = textView.selectedRange.location
         selected = items.first { cursor == $0.0.location || cursor == NSMaxRange($0.0) }?.1.id

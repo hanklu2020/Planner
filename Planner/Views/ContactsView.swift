@@ -18,6 +18,9 @@ struct ContactDetailView: View {
         if let contact = store.contact(contactID) {
             List {
                 Section {
+                    if let data = contact.avatar, let image = UIImage(data: data) {
+                        Image(uiImage: image).resizable().frame(width: 76, height: 76).clipShape(Circle()).accessibilityLabel("大頭照")
+                    }
                     if !contact.details.isEmpty { Text(contact.details) }
                     Button { birthdayEditor = true } label: {
                         LabeledContent("生日", value: contact.birthday?.title ?? "未填寫")
