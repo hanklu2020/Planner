@@ -12,7 +12,12 @@ final class PlannerUITests: XCTestCase {
         if start.exists {
             start.tap(); app.buttons["startNewDefault"].tap()
         }
-        XCTAssertTrue(ready.waitForExistence(timeout: 20))
+        XCTAssertTrue(ready.waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["planAddTask"].waitForExistence(timeout: 30))
+        let layout = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            ready.exists && ready.frame.midY > app.frame.height * 0.75 && ready.isHittable
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [layout], timeout: 30), .completed)
     }
 
     @MainActor
@@ -112,18 +117,22 @@ final class PlannerUITests: XCTestCase {
 
         showConfirmation(for: targetRow, title: target).buttons["刪除任務"].tap()
         let removed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: targetRow)
-        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [removed], timeout: 30), .completed)
         XCTAssertTrue(neighborRow.exists)
         XCTAssertEqual(app.state, .runningForeground)
 
         showConfirmation(for: neighborRow, title: neighbor).buttons["刪除任務"].tap()
         let neighborRemoved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: neighborRow)
-        XCTAssertEqual(XCTWaiter.wait(for: [neighborRemoved], timeout: 5), .completed)
+        // A positive screen transition distinguishes the last row disappearing
+        // from AX becoming unresponsive or the process quitting.
+        XCTAssertTrue(app.buttons["查看已安排"].waitForExistence(timeout: 30))
+        XCTAssertEqual(XCTWaiter.wait(for: [neighborRemoved], timeout: 30), .completed)
         XCTAssertEqual(app.state, .runningForeground)
         app.terminate()
         app.launch()
         prepare(app)
         app.buttons["filter_待處理"].tap()
+        XCTAssertTrue(app.buttons["查看已安排"].waitForExistence(timeout: 30))
         XCTAssertFalse(targetRow.exists)
         XCTAssertFalse(neighborRow.exists)
         XCTAssertEqual(app.state, .runningForeground)
