@@ -3,6 +3,7 @@ import PhotosUI
 
 struct JournalView: View {
     @EnvironmentObject private var store: PlannerStore
+    @StateObject private var bookPreview = BookPreview()
     @State private var visibleDays = 30
     @State private var deleting: JournalEntry?
     @State private var editing: JournalDraft?
@@ -36,7 +37,7 @@ struct JournalView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("搜尋", systemImage: "magnifyingglass") { revealSearch(focus: true) }
                 }
-                ToolbarItem(placement: .topBarTrailing) { BookButton(journal: true) }
+                ToolbarItem(placement: .topBarTrailing) { BookButton(preview: bookPreview, journal: true) }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { editing = JournalDraft(entry: store.journalEntry(on: Date())) } label: { Image(systemName: "square.and.pencil") }
                         .accessibilityLabel("寫日記")
@@ -57,6 +58,7 @@ struct JournalView: View {
             } message: { item in
                 Text("\(item.calendarDay) · \(item.paragraphs.joined().prefix(40))\n下次更新 Drive 原稿及年度 PDF 時也會移除此篇。")
             }
+            .sheet(item: $bookPreview.file, onDismiss: bookPreview.cleanup) { BookPreviewSheet(file: $0) }
             .sheet(item: $editing) { JournalEditor(initial: $0.entry, completionID: $0.completionID, cursor: $0.cursor, offset: $0.offset) }
             .sheet(item: $correction) { CompletionDateEditor(draft: $0) }
         }

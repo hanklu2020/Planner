@@ -36,7 +36,7 @@ jobs:
           import json
           result = json.load(open('PlannerTests.json'))
           print(result)
-          assert result['passedTests'] >= 41 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
+          assert result['passedTests'] >= 43 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
       - name: Collect only test-generated books
         run: |
@@ -56,7 +56,7 @@ jobs:
           import json
           result = json.load(open('PlannerUITests.json'))
           print(result)
-          assert result['passedTests'] >= 3 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
+          assert result['passedTests'] >= 4 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
       - name: Export failure evidence
         if: failure()
@@ -99,7 +99,7 @@ jobs:
           assert info['LSSupportsOpeningDocumentsInPlace'] is True
           assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
           assert info['CFBundleShortVersionString'] == '3.0.0'
-          assert str(info['CFBundleVersion']) == '302'
+          assert str(info['CFBundleVersion']) == '303'
           PYTHON
           cd dist
           /usr/bin/zip -qry Planner-3.0.0.ipa Payload

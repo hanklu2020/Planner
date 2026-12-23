@@ -11,6 +11,9 @@ private final class DriveFixture {
     var offline = false
     var denied = false
     var lostResponse = false
+    var loseFirstIndex = false
+    var rootReads = 0
+    var rootCreates = 0
     func respond(_ req: URLRequest) async throws -> (Data, URLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
         let url = try XCTUnwrap(req.url)
@@ -20,7 +23,7 @@ private final class DriveFixture {
             return (bytes, HTTPURLResponse(url: url, statusCode: code, httpVersion: nil, headerFields: ["ETag": "\"tag\""])!)
         }
         if denied { return try reply([:], 401) }
-        if path == "root" { return try reply(["id": "home"]) }
+        if path == "root" { rootReads += 1; return try reply([:], 404) }
         if path == "about" { return try reply(["user": ["permissionId": owner]]) }
         if req.httpMethod == "PATCH" {
             XCTAssertEqual(req.value(forHTTPHeaderField: "If-Match"), "\"tag\"")
@@ -43,13 +46,27 @@ private final class DriveFixture {
             }
             var row = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? Row)
             if rejectPDF, row["mimeType"] as? String == "application/pdf" { return try reply([:], 503) }
+            if row["name"] as? String == "Planner" {
+                XCTAssertNil(row["parents"], "My Drive folder creation must omit parents")
+                rootCreates += 1
+                row["parents"] = ["home"]
+            } else { XCTAssertNotNil(row["parents"]) }
             row["id"] = id; row["version"] = "1"; row["trashed"] = false; row["ownedByMe"] = true; row["shared"] = false
             records[id] = row
+            if loseFirstIndex, row["name"] as? String == "Planner.json" { throw URLError(.networkConnectionLost) }
             return try reply(row)
         }
         if path == "files" {
-            let name = url.absoluteString.contains("Planner.json") ? "Planner.json" : "Planner"
-            return try reply(["files": records.values.filter { $0["name"] as? String == name }])
+            let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+            let name = q.components(separatedBy: "name='").dropFirst().first?.components(separatedBy: "'").first
+            let parent = q.components(separatedBy: "' in parents").first?.components(separatedBy: "'").last
+            return try reply(["files": records.values.filter { row in
+                guard row["name"] as? String == name else { return false }
+                if q.contains(" in parents"), let parent {
+                    return row["parents"] as? [String] == [parent == "root" ? "home" : parent]
+                }
+                return true
+            }])
         }
         if url.query?.contains("alt=media") == true { return try reply(try XCTUnwrap(bodies[path])) }
         return try reply(try XCTUnwrap(records[path]))
@@ -59,6 +76,46 @@ private final class DriveFixture {
 final class CloudTests: XCTestCase {
     private func refuses<T>(_ operation: () async throws -> T) async {
         do { _ = try await operation(); XCTFail("Unsafe update was accepted") } catch {}
+    }
+    func testFirstSyncWithRoot404AndRetry() async throws {
+        let server = DriveFixture()
+        let drive = Drive(token: "fixture", client: "test", transport: server.respond)
+        var d = PlannerDocument()
+        d.journal = [JournalEntry(text: "Synthetic journal", day: "2026-12-01")]
+        server.rejectPDF = true
+        do {
+            _ = try await drive.publish(d, receipt: nil)
+            XCTFail("Expected HTTP 503")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("HTTP 503"))
+            XCTAssertTrue(error.localizedDescription.contains(".pdf"))
+        }
+        server.rejectPDF = false
+        server.loseFirstIndex = true
+        await refuses { try await drive.publish(d, receipt: nil) }
+        server.loseFirstIndex = false
+        let receipt = try await drive.publish(d, receipt: nil)
+        let restored = try await drive.restore()
+        XCTAssertEqual(restored, d)
+        XCTAssertEqual(server.rootReads, 0)
+        XCTAssertEqual(server.rootCreates, 1)
+        let unchanged = try await drive.publish(d, receipt: receipt)
+        XCTAssertEqual(receipt, unchanged)
+        d.journal[0].day = "2025-12-01"
+        await refuses { try await drive.publish(d, receipt: nil) }
+        XCTAssertEqual(server.rootCreates, 1)
+    }
+    func testHTTPFailureIdentifiesStep() async throws {
+        let server = DriveFixture()
+        server.denied = true
+        let drive = Drive(token: "fixture", client: "test", transport: server.respond)
+        do {
+            _ = try await drive.publish(PlannerDocument(), receipt: nil)
+            XCTFail("Expected HTTP 401")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("HTTP 401"))
+            XCTAssertTrue(error.localizedDescription.contains("確認 Google 帳號"))
+        }
     }
     func testOfflineRevokeAccountAndMovedFolder() async throws {
         let server = DriveFixture(), d = PlannerDocument()

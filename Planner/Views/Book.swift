@@ -139,14 +139,20 @@ private struct PrintedBook: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {}
 }
 
-struct BookButton: View {
-    @EnvironmentObject private var store: PlannerStore
-    var journal = false
-    @State private var selected: Book?
-    @State private var file: URL?
-    @State private var busy = false
-    @State private var showing = false
-    private func open(_ book: Book) {
+struct BookPreviewFile: Identifiable {
+    let url: URL
+    var id: URL { url }
+    var name: String { url.deletingPathExtension().lastPathComponent }
+}
+
+@MainActor
+final class BookPreview: ObservableObject {
+    @Published var file: BookPreviewFile?
+    @Published private(set) var busy = false
+    private var temporaryFolder: URL?
+
+    func open(_ book: Book, store: PlannerStore) {
+        guard !busy, file == nil, temporaryFolder == nil else { return }
         busy = true
         let snapshot = store.data
         Task {
@@ -157,39 +163,60 @@ struct BookButton: View {
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let url = folder.appendingPathComponent(book.name + ".pdf")
-                    try data.write(to: url, options: [.atomic, .completeFileProtection])
+                    do { try data.write(to: url, options: [.atomic, .completeFileProtection]) }
+                    catch { try? FileManager.default.removeItem(at: folder); throw error }
                     return url
                 }.value
-                selected = book; file = url; showing = true
+                temporaryFolder = url.deletingLastPathComponent()
+                file = BookPreviewFile(url: url)
             } catch { store.error = error.localizedDescription }
         }
     }
+    func cleanup() {
+        if let temporaryFolder { try? FileManager.default.removeItem(at: temporaryFolder) }
+        temporaryFolder = nil
+    }
+}
+
+struct BookPreviewSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let file: BookPreviewFile
+    var body: some View {
+        NavigationStack {
+            PrintedBook(url: file.url)
+                .navigationTitle(file.name).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("完成") { dismiss() }.accessibilityIdentifier("bookPreviewDone")
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        ShareLink(item: file.url).accessibilityIdentifier("bookPreviewShare")
+                    }
+                }
+        }
+    }
+}
+
+struct BookButton: View {
+    @EnvironmentObject private var store: PlannerStore
+    @ObservedObject var preview: BookPreview
+    var journal = false
     var body: some View {
         Group {
-            if busy { ProgressView() }
-            else if journal {
+            if journal {
                 Menu {
                     ForEach(Set(store.data.journal.map { String($0.calendarDay.prefix(4)) }).sorted(by: >), id: \.self) { year in
-                        Button("\(year) 年日記 PDF") { open(.journal(year)) }
+                        Button("\(year) 年日記 PDF") { preview.open(.journal(year), store: store) }
                     }
-                } label: { Label("年度 PDF", systemImage: "book.pages") }.disabled(store.data.journal.isEmpty)
+                } label: { Label("年度 PDF", systemImage: "book.pages") }
+                .disabled(store.data.journal.isEmpty)
             } else {
-                Button("人脈 PDF", systemImage: "book.pages") { open(.contacts) }
+                Button("人脈 PDF", systemImage: "book.pages") { preview.open(.contacts, store: store) }
             }
         }
-        .sheet(isPresented: $showing, onDismiss: {
-            if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-            file = nil
-        }) {
-            if let file {
-                NavigationStack {
-                    PrintedBook(url: file).navigationTitle(selected?.name ?? "").navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) { Button("完成") { showing = false } }
-                            ToolbarItem(placement: .confirmationAction) { ShareLink(item: file) }
-                        }
-                }
-            }
-        }
+        .accessibilityIdentifier(journal ? "journalBookButton" : "contactsBookButton")
+        .disabled(preview.busy || preview.file != nil)
+        .opacity(preview.busy ? 0.4 : 1)
+        .overlay { if preview.busy { ProgressView().allowsHitTesting(false) } }
     }
 }

@@ -84,6 +84,7 @@ enum ContactDirectory {
 
 struct ContactsView: View {
     @EnvironmentObject private var store: PlannerStore
+    @StateObject private var bookPreview = BookPreview()
     @FocusState private var searchFocused: Bool
     @State private var criteria = ContactCriteria()
     @State private var searching = false
@@ -114,8 +115,9 @@ struct ContactsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { controls; ToolbarItem(placement: .topBarTrailing) { BookButton() } }
+            .toolbar { controls; ToolbarItem(placement: .topBarTrailing) { BookButton(preview: bookPreview) } }
             .navigationDestination(for: ContactRoute.self, destination: destination)
+            .sheet(item: $bookPreview.file, onDismiss: bookPreview.cleanup) { BookPreviewSheet(file: $0) }
             .sheet(item: $editing) { ContactEditor(initial: $0, isNew: true) { push(.person($0)) } }
             .sheet(isPresented: $newCategory) { TagCategoryEditor() }
         }

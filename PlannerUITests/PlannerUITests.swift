@@ -139,6 +139,42 @@ final class PlannerUITests: XCTestCase {
     }
 
     @MainActor
+    func testPDFPreviewStaysOpenAndReopens() throws {
+        let app = XCUIApplication(); app.launch(); prepare(app)
+        func checkPreview(_ title: String) {
+            let done = app.buttons["bookPreviewDone"]
+            XCTAssertTrue(done.waitForExistence(timeout: 30))
+            XCTAssertTrue(app.navigationBars[title].exists)
+            XCTAssertTrue(app.buttons["bookPreviewShare"].exists)
+            // The original regression dismissed the sheet within one second.
+            let vanished = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)
+            vanished.isInverted = true
+            XCTAssertEqual(XCTWaiter.wait(for: [vanished], timeout: 4), .completed)
+            XCTAssertEqual(app.state, .runningForeground)
+            done.tap()
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: done)], timeout: 15), .completed)
+        }
+        app.tabBars.buttons["日記"].tap()
+        app.buttons["寫日記"].tap()
+        let page = app.textViews.firstMatch
+        XCTAssertTrue(page.waitForExistence(timeout: 15))
+        page.tap()
+        page.typeText("Synthetic PDF preview")
+        app.buttons["saveJournal"].tap()
+        let book = app.buttons["journalBookButton"]
+        XCTAssertTrue(book.waitForExistence(timeout: 20))
+        let year = Calendar.current.component(.year, from: Date())
+        for _ in 0..<2 {
+            book.tap()
+            app.buttons["\(year) 年日記 PDF"].tap()
+            checkPreview("Journal-\(year)")
+        }
+        app.tabBars.buttons["人脈"].tap()
+        app.buttons["contactsBookButton"].tap()
+        checkPreview("Contacts")
+    }
+
+    @MainActor
     func testUnplannedBulkAndContinuousScheduling() throws {
         let app = XCUIApplication(); app.launch(); prepare(app)
         app.tabBars.buttons["計畫"].tap()
