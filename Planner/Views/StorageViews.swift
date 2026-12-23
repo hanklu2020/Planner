@@ -82,6 +82,7 @@ struct CompletionRow: View {
 struct VaultBrowserView: View {
     @EnvironmentObject private var store: PlannerStore
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var bookPreview = BookPreview()
     @State private var size = ""
     var body: some View {
         NavigationStack {
@@ -93,13 +94,14 @@ struct VaultBrowserView: View {
                     LabeledContent("本機大頭照", value: String(store.data.contacts.filter { $0.avatar != nil }.count))
                 }
                 Section("預覽與列印") {
-                    BookButton(journal: true)
-                    BookButton()
+                    BookButton(preview: bookPreview, journal: true)
+                    BookButton(preview: bookPreview)
                 }
                 Section {
                     Text("完整工作區包含照片與任務。還原時請選取整個備份資料夾。Google Drive 副本僅含圖文日記及人脈文字。")
                 }.font(.footnote)
             }.navigationTitle("資料檔案").navigationBarTitleDisplayMode(.inline)
+                .sheet(item: $bookPreview.file, onDismiss: bookPreview.cleanup) { BookPreviewSheet(file: $0) }
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
                 .task {
                     await store.flush()
