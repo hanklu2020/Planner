@@ -41,7 +41,15 @@ enum Book: Hashable {
                 if y > (heading ? 665 : 729) { begin() }
                 let style = NSMutableParagraphStyle(); style.lineSpacing = 6
                 let font = UIFont.systemFont(ofSize: size, weight: heading ? .semibold : .regular)
-                let string = NSAttributedString(string: body, attributes: [.paragraphStyle: style, .font: font, .foregroundColor: heading ? accent : UIColor.black])
+                let string = NSMutableAttributedString(string: body, attributes: [.paragraphStyle: style, .font: font, .foregroundColor: heading ? accent : UIColor.black])
+                // Quartz leaves PingFang UI TC's contextual fullwidth comma out
+                // of ToUnicode. Use a direct glyph mapping without changing the text.
+                if let punctuation = UIFont(name: "HiraginoSans-W3", size: size) {
+                    for (position, code) in body.utf16.enumerated() where code == 0xFF0C {
+                        string.addAttributes([.font: punctuation, NSAttributedString.Key(kCTLanguageAttributeName as String): "ja"],
+                                             range: NSRange(location: position, length: 1))
+                    }
+                }
                 let setter = CTFramesetterCreateWithAttributedString(string)
                 var start = 0
                 while start < string.length {

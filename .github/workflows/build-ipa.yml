@@ -98,7 +98,7 @@ jobs:
           assert info['LSSupportsOpeningDocumentsInPlace'] is True
           assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
           assert info['CFBundleShortVersionString'] == '3.0.0'
-          assert str(info['CFBundleVersion']) == '301'
+          assert str(info['CFBundleVersion']) == '302'
           PYTHON
           cd dist
           /usr/bin/zip -qry Planner-3.0.0.ipa Payload
