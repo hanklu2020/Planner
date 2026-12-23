@@ -23,10 +23,11 @@ jobs:
         run: |
           SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for group in data["devices"].values() for d in group if d["name"].startswith("iPhone")))')
           xcrun simctl list devices | grep "$SIMULATOR_ID"
-          xcrun simctl bootstatus "$SIMULATOR_ID" -b > "$RUNNER_TEMP/boot.log" 2>&1 &
           echo "PLANNER_SIMULATOR_ID=$SIMULATOR_ID" >> "$GITHUB_ENV"
       - name: Compile simulator app and tests
         run: xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests CODE_SIGNING_ALLOWED=NO build-for-testing
+      - name: Start the simulator after compilation
+        run: xcrun simctl bootstatus "$PLANNER_SIMULATOR_ID" -b
       - name: Unit, migration, publication and restore tests
         run: |
           xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Debug -destination "platform=iOS Simulator,id=$PLANNER_SIMULATOR_ID" -derivedDataPath build-tests -only-testing:PlannerTests -resultBundlePath PlannerTests.xcresult -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 CODE_SIGNING_ALLOWED=NO test-without-building
@@ -57,15 +58,18 @@ jobs:
           print(result)
           assert result['passedTests'] >= 3 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
+      - name: Export failure evidence
+        if: failure()
+        run: |
+          xcrun xcresulttool export attachments --path PlannerUITests.xcresult --output-path failure-attachments --only-failures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: Simulator-results
           path: |
-            PlannerTests.xcresult
-            PlannerUITests.xcresult
             PlannerTests.json
             PlannerUITests.json
+            failure-attachments/
   package:
     runs-on: macos-15-intel
     timeout-minutes: 40

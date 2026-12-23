@@ -85,14 +85,18 @@ final class PlannerUITests: XCTestCase {
         XCTAssertTrue(targetRow.waitForExistence(timeout: 5))
         XCTAssertTrue(neighborRow.exists)
 
+        // Replay repeated swipes at the same visible position. The first
+        // deletion moves the second task into that slot, even if accessibility
+        // still reports its old frame. Verify identity in the alert every time.
+        let firstSlotY = targetRow.frame.midY
         func showConfirmation(for row: XCUIElement, title: String) -> XCUIElement {
             XCTAssertTrue(row.waitForExistence(timeout: 8))
             let frame = row.frame
             XCTAssertFalse(frame.isEmpty)
             XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)))
             let origin = app.coordinate(withNormalizedOffset: .zero)
-            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.68, dy: frame.midY))
-            start.press(forDuration: 0.04, thenDragTo: origin.withOffset(CGVector(dx: 36, dy: frame.midY)))
+            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.68, dy: firstSlotY))
+            start.press(forDuration: 0.04, thenDragTo: origin.withOffset(CGVector(dx: 36, dy: firstSlotY)))
             let action = app.buttons["刪除"].firstMatch
             XCTAssertTrue(action.waitForExistence(timeout: 8))
             tapVisible(action, in: app)
