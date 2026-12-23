@@ -79,7 +79,7 @@ struct JournalView: View {
                     Section(PlannerDates.text(day, "yyyy年 M月d日 EEEE")) {
                         ForEach((entries[day] ?? []).sorted { $0.date < $1.date }) { entry in
                             Button { editing = JournalDraft(entry: entry) } label: {
-                                VStack(alignment: .leading, spacing: 10) {
+                                VStack(alignment: .leading, spacing: 1) {
                                     ForEach(Array(entry.paragraphs.enumerated()), id: \.offset) { i, body in
                                         if !body.isEmpty { Text(body) }
                                         if let images = entry.images, i < images.count, let image = UIImage(data: images[i].jpeg) {
@@ -373,3 +373,4 @@ struct StoryLink: View {
         }
     }
 }
+

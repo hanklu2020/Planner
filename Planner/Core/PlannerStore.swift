@@ -429,7 +429,7 @@ final class PlannerStore: ObservableObject {
     static func planBefore(_ a: PlannerTask, _ b: PlannerTask) -> Bool {
         let x = a.planOrder ?? 0, y = b.planOrder ?? 0
         if x != y { return x < y }
-        if (a.focusDate != nil) != (b.focusDate != nil) { return a.focusDate != nil }
+        if a.isDayFocus != b.isDayFocus { return a.isDayFocus }
         if a.isOverdue() != b.isOverdue() { return a.isOverdue() }
         if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
         return a.id.uuidString < b.id.uuidString
@@ -729,3 +729,4 @@ extension PlannerStore {
         return [title, t.schedule?.label ?? "待安排", goal, String(id.uuidString.prefix(6))].compactMap { $0 }.joined(separator: " · ")
     }
 }
+

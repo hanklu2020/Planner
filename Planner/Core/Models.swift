@@ -145,6 +145,7 @@ struct PlanTaskPlacement: Equatable {
 }
 
 struct Goal: Codable, Identifiable, Equatable {
+    var cycle: GoalCycle?
     var id = UUID()
     var title = ""
     var domain: Domain = .intellectual
@@ -346,6 +347,7 @@ struct PlannerDocument: Codable, Equatable {
     }
 
     func validated() throws -> Self {
+        guard goals.allSatisfy({ $0.cycle?.valid != false }) else { throw PlannerError.invalidBackup("目標週期無效。") }
         guard version == Self.currentVersion else { throw PlannerError.invalidBackup("不支援此備份版本，請使用相容版本的 Planner。") }
         func unique<T: Identifiable>(_ values: [T]) -> Bool where T.ID == UUID {
             Set(values.map(\.id)).count == values.count
@@ -463,3 +465,4 @@ struct PlannerDisk {
         try encoded.write(to: file, options: .atomic)
     }
 }
+

@@ -187,7 +187,7 @@ struct TaskRow: View {
 
     private var taskLabel: some View {
         let goal = store.goal(task.goalID)
-        let hasFocus = task.focusDate.map { PlannerDates.calendar.isDateInToday($0) } == true && task.isOpen
+        let hasFocus = task.isDayFocus
             && task.schedule?.appears(in: Date(), scale: .day) == true
         return VStack(alignment: .leading, spacing: 4) {
             Text(task.title).foregroundStyle(task.cancelled ? .secondary : .primary)
@@ -198,7 +198,7 @@ struct TaskRow: View {
                     if let domain = task.domain { Text(domain.title).foregroundStyle(domain.color) }
                     if let goal { Text(goal.title).lineLimit(1) }
                     if !task.steps.isEmpty { Text(task.stepProgress).monospacedDigit() }
-                    if hasFocus { Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("今日重點") }
+                    if hasFocus { Image(systemName: "star.fill").foregroundStyle(.orange).accessibilityLabel("當日重點") }
                 }.font(.caption).foregroundStyle(.secondary)
             }
             if scheduleDisplay == .attention, let schedule = task.schedule, schedule.needsAttention() {
@@ -216,7 +216,7 @@ struct TaskRow: View {
 
     @ViewBuilder private var focusAction: some View {
         if let schedule = task.schedule, schedule.scale == .day {
-            Button("切換當日重點", systemImage: "star") { store.toggleFocus(task.id, on: schedule.date) }
+            Button("切換當日重點", systemImage: task.isDayFocus ? "star.slash" : "star") { store.toggleFocus(task.id, on: schedule.date) }
         }
     }
 
@@ -273,7 +273,7 @@ struct TaskEditor: View {
                 Section("歸屬") {
                     Picker("目標", selection: $value.goalID) {
                         Text("獨立任務").tag(nil as UUID?)
-                        ForEach(store.data.goals.filter { $0.status == .active || $0.id == value.goalID }) { goal in
+                        ForEach(store.data.goals.filter { $0.isCurrent || $0.id == value.goalID }) { goal in
                             Text("\(goal.domainTitle) · \(goal.title)").tag(Optional(goal.id))
                         }
                     }
@@ -384,3 +384,4 @@ struct TaskEditor: View {
         return store.saveTask(value, completedOn: completionDay)
     }
 }
+

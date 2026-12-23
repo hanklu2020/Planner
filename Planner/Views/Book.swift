@@ -29,8 +29,11 @@ enum Book: Hashable {
             context.cgContext.addDocumentMetadata(Self.archiveMetadata as CFData)
             var y: CGFloat = 0
             var number = 0
+            let compact = self != .contacts
+            var photoBottom: CGFloat = 0
+            var inset: CGFloat = 0
             func begin() {
-                context.beginPage(); y = 80; number += 1
+                context.beginPage(); photoBottom = 0; y = compact ? 68:80; number += 1
                 let style: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: 10), .foregroundColor: accent]
                 ("PLANNER    /    " + name).draw(at: CGPoint(x: 54, y: 36), withAttributes: style)
                 String(number).draw(at: CGPoint(x: 520, y: 790), withAttributes: style)
@@ -38,8 +41,8 @@ enum Book: Hashable {
             }
             func text(_ body: String, size: CGFloat = 13, heading: Bool = false) {
                 guard !body.isEmpty else { return }
-                if y > (heading ? 665 : 729) { begin() }
-                let style = NSMutableParagraphStyle(); style.lineSpacing = 6
+                if y > (compact ? (heading ? 700 : 736) : (heading ? 665 : 729)) { begin() }
+                let style = NSMutableParagraphStyle(); style.lineSpacing = compact ? 2 : 6
                 let font = UIFont.systemFont(ofSize: size, weight: heading ? .semibold : .regular)
                 let string = NSMutableAttributedString(string: body, attributes: [.paragraphStyle: style, .font: font, .foregroundColor: heading ? accent : UIColor.black])
                 // Quartz leaves PingFang UI TC's contextual fullwidth comma out
@@ -53,19 +56,24 @@ enum Book: Hashable {
                 let setter = CTFramesetterCreateWithAttributedString(string)
                 var start = 0
                 while start < string.length {
-                    if y > 720 { begin() }
-                    let box = CGRect(x: 54, y: 82, width: 487, height: 760-y)
+                    if y > (compact ? 735 : 720) { begin() }
+                    if photoBottom > y && photoBottom-y < 24 { y = photoBottom; continue }
+                    let wrapping = y < photoBottom
+                    let width = wrapping ? 487-inset : 487
+                    let limit: CGFloat = wrapping ? photoBottom : 760
+                    let box = CGRect(x: 54, y: 842-limit, width: width, height: limit-y)
                     let frame = CTFramesetterCreateFrame(setter, CFRange(location: start, length: 0), CGPath(rect: box, transform: nil), nil)
                     let count = CTFrameGetVisibleStringRange(frame).length
+                    if count == 0 && wrapping { y = photoBottom; continue }
                     guard count > 0 else { failed = true; return }
                     let gc = context.cgContext
                     gc.saveGState(); gc.textMatrix = .identity
                     gc.translateBy(x: 0, y: 842); gc.scaleBy(x: 1, y: -1)
                     CTFrameDraw(frame, gc); gc.restoreGState()
-                    let used = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: start, length: count), nil, CGSize(width: 487, height: 100000), nil)
-                    y += ceil(used.height) + 15
+                    let used = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRange(location: start, length: count), nil, CGSize(width: width, height: 100000), nil)
+                    y += ceil(used.height) + (compact ? (heading ? 3 : 1) : 15)
                     start += count
-                    if start < string.length { begin() }
+                    if start < string.length { if wrapping { y = photoBottom } else { begin() } }
                 }
             }
             begin()
@@ -75,9 +83,9 @@ enum Book: Hashable {
                     ($0.calendarDay, $0.date, $0.id.uuidString) < ($1.calendarDay, $1.date, $1.id.uuidString)
                 }
                 for entry in entries {
-                    text(PlannerDates.text(entry.localDate, "M 月 d 日   EEEE"), size: 21, heading: true)
+                    text(PlannerDates.text(entry.localDate, "M 月 d 日   EEEE"), size: 16, heading: true)
                     for (i, paragraph) in entry.paragraphs.enumerated() {
-                        text(paragraph)
+                        text(paragraph,size:12)
                         if let photos = entry.images, i < photos.count {
                             autoreleasepool {
                                 guard let provider = CGDataProvider(data: photos[i].jpeg as CFData),
@@ -86,21 +94,22 @@ enum Book: Hashable {
                                     failed = true; return
                                 }
                                 let image = UIImage(cgImage: bitmap)
-                                let factor = min(487 / image.size.width, 370 / image.size.height)
+                                y = max(y,photoBottom)
+                                let factor = min(181 / image.size.width, 210 / image.size.height)
                                 let w = image.size.width * factor, h = image.size.height * factor
                                 if y+h > 760 { begin() }
                                 let gc = context.cgContext
                                 gc.saveGState()
                                 gc.interpolationQuality = .none
-                                gc.translateBy(x: (595-w)/2, y: y+h)
+                                gc.translateBy(x: 541-w, y: y+h)
                                 gc.scaleBy(x: 1, y: -1)
                                 gc.draw(bitmap, in: CGRect(x: 0, y: 0, width: w, height: h))
                                 gc.restoreGState()
-                                y += h + 16
+                                photoBottom = y+h+4; inset = w+10
                             }
                         }
                     }
-                    y += 16
+                    y = max(y,photoBottom) + 8
                 }
             case .contacts:
                 text("人脈總冊", size: 24, heading: true)
@@ -220,3 +229,4 @@ struct BookButton: View {
         .overlay { if preview.busy { ProgressView().allowsHitTesting(false) } }
     }
 }
+

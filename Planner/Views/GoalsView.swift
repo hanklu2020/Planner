@@ -5,9 +5,14 @@ struct GoalsView: View {
     @State private var settings = false
     @State private var review = false
     @State private var newGoal = false
+    @State private var board = false
+    @State private var period = CycleDay().period
+    @State private var week = CycleDay().week
     var body: some View {
         NavigationStack {
-            ScrollView {
+            Group {
+            if board { CycleBoard(period:$period, week:$week) }
+            else { ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     VStack(alignment: .leading, spacing: 7) {
                         Text("讓重要的事，\n有下一步。").font(.system(size: 29, weight: .semibold, design: .rounded))
@@ -20,7 +25,7 @@ struct GoalsView: View {
                                     Image(systemName: domain.symbol).font(.title2).foregroundStyle(domain.color)
                                     VStack(alignment: .leading, spacing: 5) {
                                         Text(domain.title).font(.title3.weight(.semibold)).foregroundStyle(.primary)
-                                        Text("\(store.data.goals.filter { $0.domains.contains(domain) && $0.status == .active }.count) 個進行中")
+                                        Text("\(store.data.goals.filter { $0.domains.contains(domain) && $0.isCurrent }.count) 個進行中")
                                             .font(.caption).foregroundStyle(.secondary)
                                     }
                                 }
@@ -29,7 +34,7 @@ struct GoalsView: View {
                             }.buttonStyle(.plain).accessibilityIdentifier("domain_\(domain.rawValue)")
                         }
                     }
-                    let stalled = store.data.goals.filter { $0.status == .active && store.nextTask(for: $0.id)?.schedule == nil }
+                    let stalled = store.data.goals.filter { $0.isCurrent && store.nextTask(for: $0.id)?.schedule == nil }
                     if !stalled.isEmpty {
                         Button { review = true } label: {
                             HStack {
@@ -41,9 +46,18 @@ struct GoalsView: View {
                     }
                 }.padding(.horizontal, 18).padding(.bottom, 24)
             }
+            } }
             .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle("目標").navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement:.principal) {
+                    Menu {
+                        Picker("顯示方式", selection:$board) {
+                            Text("主題分類").tag(false)
+                            Text("期週看板").tag(true)
+                        }
+                    } label: { HStack { Text(board ? "期週看板":"主題分類").bold(); Image(systemName:"chevron.down").font(.caption) } }
+                }
                 ToolbarItem(placement: .topBarLeading) { Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("設定與備份") }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     Button { review = true } label: { Image(systemName: "arrow.clockwise") }.accessibilityLabel("回顧目標")
@@ -52,7 +66,7 @@ struct GoalsView: View {
             }
             .sheet(isPresented: $settings) { SettingsView() }
             .sheet(isPresented: $review) { ReviewView() }
-            .sheet(isPresented: $newGoal) { GoalEditor(initial: Goal()) }
+            .sheet(isPresented: $newGoal) { GoalEditor(initial: Goal(cycle: board ? GoalCycle(period:period,week:week):nil)) }
         }
     }
 }
@@ -69,12 +83,19 @@ struct DomainGoalsView: View {
     var body: some View {
         List {
             if active.isEmpty { EmptyMessage(title: "從一個目標開始", symbol: domain.symbol, detail: "想在\(domain.title)方面達成什麼？點右上角新增。") }
-            ForEach(active) { goal in goalRow(goal) }
-                .onMove { store.moveGoals(active, in: domain, from: $0, to: $1) }
-            if !past.isEmpty {
-                DisclosureGroup("已暫停與已結束（\(past.count)）", isExpanded: $showPast) {
-                    ForEach(past) { goal in goalRow(goal) }
-                        .onMove { store.moveGoals(past, in: domain, from: $0, to: $1) }
+            let groups = Set((active + past).map { $0.cycle?.period ?? Int.min }).sorted(by: >)
+            ForEach(groups, id: \.self) { p in
+                Section(p == Int.min ? "待歸期" : "第 \(p) 期") {
+                    let current = active.filter { ($0.cycle?.period ?? Int.min) == p }
+                    let previous = past.filter { ($0.cycle?.period ?? Int.min) == p }
+                    ForEach(current) { goal in goalRow(goal) }
+                        .onMove { store.moveGoals(current, in: domain, from:$0, to:$1) }
+                    if !previous.isEmpty {
+                        DisclosureGroup("已暫停與已結束（\(previous.count)）") {
+                            ForEach(previous) { goal in goalRow(goal) }
+                                .onMove { store.moveGoals(previous, in:domain, from:$0, to:$1) }
+                        }
+                    }
                 }
             }
         }.listStyle(.insetGrouped)
@@ -99,6 +120,9 @@ struct DomainGoalsView: View {
         NavigationLink { GoalDetailView(goalID: goal.id) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack { Text(goal.title).font(.headline); Spacer(); if goal.status != .active { Text(goal.status.title).font(.caption).foregroundStyle(.secondary) } }
+                if let c = goal.cycle {
+                    Text((c.kind == .habit ? "第 \(c.week+1) 週" : c.kind.rawValue) + " · \(c.count)/\(c.total) " + c.label).font(.caption)
+                }
                 if !goal.criteria.isEmpty { Text(goal.criteria).font(.subheadline).lineLimit(2) }
                 Text(store.progress(for: goal.id)).font(.caption).foregroundStyle(.secondary)
                 if let next = store.nextTask(for: goal.id) {
@@ -114,10 +138,12 @@ struct GoalEditor: View {
     @EnvironmentObject private var store: PlannerStore
     @Environment(\.dismiss) private var dismiss
     @State private var value: Goal
+    @State private var cycle: GoalCycle
     @State private var hasDate: Bool
     @State private var target: Date
     init(initial: Goal) {
         _value = State(initialValue: initial)
+        _cycle = State(initialValue: initial.cycle ?? GoalCycle())
         _hasDate = State(initialValue: initial.targetDate != nil)
         _target = State(initialValue: initial.targetDate ?? Date())
     }
@@ -127,6 +153,7 @@ struct GoalEditor: View {
                 Section {
                     TextField("想達成什麼？", text: $value.title).accessibilityIdentifier("goalTitle")
                 }
+                CycleFields(cycle:$cycle,id:value.id)
                 Section("領域") {
                     ForEach(Domain.allCases) { domain in
                         Toggle(domain.title, isOn: Binding(get: { value.domains.contains(domain) }, set: { enabled in
@@ -157,9 +184,10 @@ struct GoalEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("儲存") {
+                        value.cycle = cycle
                         value.targetDate = hasDate ? PlannerDates.calendar.startOfDay(for: target) : nil
                         if store.saveGoal(value) { dismiss() }
-                    }.disabled(value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("saveGoal")
+                    }.disabled(!cycle.valid || cycle.unit.isEmpty || (cycle.kind == .output && cycle.count > cycle.total) || value.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty).accessibilityIdentifier("saveGoal")
                 }
             }
         }
@@ -246,7 +274,7 @@ struct ReviewView: View {
     private var goals: [Goal] {
         store.data.goals.filter { goal in
             if let onlyGoalID { return goal.id == onlyGoalID }
-            return goal.status == .active
+            return goal.isCurrent
         }
     }
     var body: some View {
@@ -299,3 +327,4 @@ struct ReviewView: View {
         if store.review(goal.id, decision: decision, note: notes[goal.id] ?? "", status: status) { reviewed.insert(goal.id) }
     }
 }
+
