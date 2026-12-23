@@ -41,7 +41,7 @@ final class CloudSync: ObservableObject {
         busy = true; message = ""
         defer { busy = false }
         do {
-            if let receipt, receipt.client != client { throw Drive.failure }
+            if let receipt, receipt.client != client { throw Drive.problem("核對本機設定", "OAuth 用戶端與已發布紀錄不同") }
             let token = try await login.token(client, interactive: action == .login)
             guard generation == stamp else { return }
             let drive = Drive(token: token, client: client)
@@ -49,7 +49,7 @@ final class CloudSync: ObservableObject {
             case .login: message = "已登入，尚未傳送內容。"
             case .send:
                 await store.flush()
-                guard generation == stamp, !store.saveFailed else { throw Drive.failure }
+                guard generation == stamp, !store.saveFailed else { throw Drive.problem("儲存本機資料", "工作區切換或尚未成功儲存") }
                 let snapshot = store.data
                 pending = true
                 let result = try await drive.publish(snapshot, receipt: receipt)
@@ -90,6 +90,7 @@ private struct CloudControls: View {
     @State private var send = false
     var body: some View {
         Section {
+            LabeledContent("版本", value: (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "") + " (" + (Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "") + ")")
             LabeledContent("App ID", value: Bundle.main.bundleIdentifier ?? "").textSelection(.enabled)
             TextField("iOS OAuth Client ID", text: $client)
                 .textInputAutocapitalization(.never).autocorrectionDisabled().disabled(cloud.receipt != nil)

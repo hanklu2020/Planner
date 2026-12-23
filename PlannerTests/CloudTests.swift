@@ -14,6 +14,8 @@ private final class DriveFixture {
     var loseFirstIndex = false
     var rootReads = 0
     var rootCreates = 0
+    var advanceVersion = false
+    var corruptMedia = false
     func respond(_ req: URLRequest) async throws -> (Data, URLResponse) {
         if offline { throw URLError(.notConnectedToInternet) }
         let url = try XCTUnwrap(req.url)
@@ -28,6 +30,7 @@ private final class DriveFixture {
         if req.httpMethod == "PATCH" {
             XCTAssertEqual(req.value(forHTTPHeaderField: "If-Match"), "\"tag\"")
             records[path]?["version"] = UUID().uuidString
+            records[path]?["headRevisionId"] = UUID().uuidString
             bodies[path] = req.httpBody
             if lostResponse { throw URLError(.networkConnectionLost) }
             return try reply(try XCTUnwrap(records[path]))
@@ -52,7 +55,9 @@ private final class DriveFixture {
                 row["parents"] = ["home"]
             } else { XCTAssertNotNil(row["parents"]) }
             row["id"] = id; row["version"] = "1"; row["trashed"] = false; row["ownedByMe"] = true; row["shared"] = false
+            if bodies[id] != nil { row["headRevisionId"] = UUID().uuidString }
             records[id] = row
+            if advanceVersion, bodies[id] != nil { records[id]?["version"] = "2" }
             if loseFirstIndex, row["name"] as? String == "Planner.json" { throw URLError(.networkConnectionLost) }
             return try reply(row)
         }
@@ -68,7 +73,13 @@ private final class DriveFixture {
                 return true
             }])
         }
-        if url.query?.contains("alt=media") == true { return try reply(try XCTUnwrap(bodies[path])) }
+        if url.query?.contains("alt=media") == true {
+            if corruptMedia { return try reply(Data("damaged media".utf8)) }
+            if advanceVersion, records[path]?["name"] as? String != "Planner.json" {
+                records[path]?["version"] = UUID().uuidString
+            }
+            return try reply(try XCTUnwrap(bodies[path]))
+        }
         return try reply(try XCTUnwrap(records[path]))
     }
 }
@@ -104,6 +115,49 @@ final class CloudTests: XCTestCase {
         d.journal[0].day = "2025-12-01"
         await refuses { try await drive.publish(d, receipt: nil) }
         XCTAssertEqual(server.rootCreates, 1)
+    }
+    func testServerVersionAdvanceAndUnpublishedSourceReuse() async throws {
+        let server = DriveFixture()
+        server.advanceVersion = true
+        let drive = Drive(token: "fixture", client: "test", transport: server.respond)
+        var doc = PlannerDocument()
+        doc.journal = [JournalEntry(text: "Synthetic", day: "2026-12-01")]
+        server.rejectPDF = true
+        await refuses { try await drive.publish(doc, receipt: nil) }
+        let sourceIDs = Set(server.records.filter { ($0.value["name"] as? String)?.hasSuffix(".sqlite") == true }.keys)
+        XCTAssertEqual(sourceIDs.count, 2)
+        server.rejectPDF = false
+        let receipt = try await drive.publish(doc, receipt: nil)
+        XCTAssertEqual(Set(server.records.filter { ($0.value["name"] as? String)?.hasSuffix(".sqlite") == true }.keys), sourceIDs)
+        let restored = try await drive.restore()
+        XCTAssertEqual(restored, doc)
+        let unchanged = try await drive.publish(doc, receipt: receipt)
+        XCTAssertEqual(unchanged, receipt)
+    }
+    func testCorruptReadbackStopsPublicationWithFileName() async throws {
+        let server = DriveFixture()
+        server.advanceVersion = true
+        server.corruptMedia = true
+        let drive = Drive(token: "fixture", client: "test", transport: server.respond)
+        do {
+            _ = try await drive.publish(PlannerDocument(), receipt: nil)
+            XCTFail("Corrupt bytes accepted")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Contacts.sqlite"))
+            XCTAssertTrue(error.localizedDescription.contains("內容不一致"))
+        }
+        XCTAssertFalse(server.records.values.contains { $0["name"] as? String == "Planner.json" })
+        server.corruptMedia = false
+        let receipt = try await drive.publish(PlannerDocument(), receipt: nil)
+        let record = try XCTUnwrap(server.records.first { $0.value["name"] as? String == "Contacts.sqlite" })
+        server.records[record.key]?["shared"] = true
+        do {
+            _ = try await drive.publish(PlannerDocument(), receipt: receipt)
+            XCTFail("Shared file accepted")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Contacts.sqlite"))
+            XCTAssertTrue(error.localizedDescription.contains("分享"))
+        }
     }
     func testHTTPFailureIdentifiesStep() async throws {
         let server = DriveFixture()
