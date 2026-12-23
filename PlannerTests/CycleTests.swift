@@ -67,11 +67,19 @@ final class CycleTests: XCTestCase {
             }
         }
         let bytes = try XCTUnwrap(image.jpegData(compressionQuality:0.9))
-        let prose = "沿著小徑往上走，風把草葉吹得一邊倒。到了山頂才發現，雲後還藏著另一座山。回家路上買了兩個麵包，留一個給明天。"
+        let entries = [
+            "清晨出發。\u{fffc}沿著小徑往上走，風把草葉吹得一邊倒。到了山頂才發現，雲後還藏著另一座山。我把背包放在石頭上，坐下來慢慢喝水。山腳的房子一間接著一間亮了起來，遠處有人推著車沿河走，過橋以後就看不見了。\n回程走了另一條路。在麵包店門前等第一盤出爐，手心被紙袋燙得暖暖的。買了兩個，留一個給明天。回到家才想起，這是第一次走完全程都沒有看手錶。",
+            "早餐把昨天的麵包烤熱，抹一層薄薄的奶油。把窗邊那張堆著書的小桌清出來，終於有地方可以坐著寫字。",
+            "傍晚下了一場大雨。躲在車站讀了幾頁書，雨停了還捨不得走。回家把喜歡的一段抄在筆記本裡。",
+            "打電話給家人，聊起小時候一起走過的山路。我記得那座橋是紅的，大家卻都說是木頭的。約好下次回去一起找找看。",
+            "下班繞到河邊。橋下有人練習吹長笛，來來回回只吹四個小節。走到對岸時，終於聽見完整的一句。",
+            "晚餐煮了番茄湯，盛出一碗送給隔壁鄰居。收回碗時，裡面多了三顆橘子。",
+            "把這週的照片洗出來，選了一張貼在桌前。背面寫下那天的日期和走過的路線。下次想從另一側上山。"
+        ]
         var doc = PlannerDocument()
-        for i in 1...4 {
-            var e = JournalEntry(text:i == 1 ? "清晨出發。\u{fffc}" + String(repeating:prose,count:4) : prose,day:"2026-11-0"+String(i))
-            if i == 1 { e.images = [JournalImage(jpeg:bytes)] }
+        for (index,body) in entries.enumerated() {
+            var e = JournalEntry(text:body,day:"2026-11-0"+String(index+1))
+            if index == 0 { e.images = [JournalImage(jpeg:bytes)] }
             doc.journal.append(e)
         }
         let pdf = try Book.journal("2026").render(doc)

@@ -210,3 +210,34 @@ final class PlannerUITests: XCTestCase {
         app.buttons["完成"].tap()
     }
 }
+
+
+extension PlannerUITests {
+    @MainActor
+    func testSixWeekBoard() {
+        let app = XCUIApplication()
+        app.launch()
+        prepare(app)
+        app.tabBars.buttons["目標"].tap()
+        let menu = app.buttons["goalsMode"]
+        XCTAssertTrue(menu.waitForExistence(timeout:10))
+        menu.tap()
+        app.buttons["期週看板"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["回到今天"].waitForExistence(timeout:10))
+        app.buttons["新增目標"].tap()
+        let name = "Board " + String(UUID().uuidString.prefix(4))
+        let field = app.textFields["goalTitle"]
+        field.tap()
+        field.typeText(name)
+        app.buttons["saveGoal"].tap()
+        let detail = app.buttons["detail_"+name]
+        XCTAssertTrue(detail.waitForExistence(timeout:10))
+        detail.tap()
+        XCTAssertTrue(app.staticTexts["計"].waitForExistence(timeout:10))
+        detail.tap()
+        XCTAssertTrue(app.buttons["下一週"].waitForExistence(timeout:10))
+        menu.tap()
+        app.buttons["主題分類"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["domain_work"].waitForExistence(timeout:10))
+    }
+}

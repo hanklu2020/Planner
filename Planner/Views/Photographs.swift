@@ -89,7 +89,7 @@ private final class InlinePhoto: NSTextAttachment {
     @Published var selected: UUID?
     @Published var moving: UUID?
     var style: [NSAttributedString.Key: Any] {
-        let p = NSMutableParagraphStyle(); p.lineSpacing = 6
+        let p = NSMutableParagraphStyle(); p.lineSpacing = 2; p.paragraphSpacing = 0
         return [.font: UIFont.preferredFont(forTextStyle: .body), .foregroundColor: UIColor.label, .paragraphStyle: p]
     }
     init(_ entry: JournalEntry) {
@@ -111,7 +111,9 @@ private final class InlinePhoto: NSTextAttachment {
             photo.image = image
             photo.bounds = CGRect(x: 0, y: 0, width: width, height: width * image.size.height / image.size.width)
         }
-        return NSAttributedString(attachment: photo)
+        let string = NSMutableAttributedString(attachment: photo)
+        string.addAttributes(style, range:NSRange(location:0,length:1))
+        return string
     }
     private var items: [(NSRange, JournalImage)] {
         var list: [(NSRange, JournalImage)] = []
@@ -163,3 +165,4 @@ struct WritingPage: UIViewRepresentable {
     func makeUIView(context: Context) -> UITextView { book.view }
     func updateUIView(_ view: UITextView, context: Context) {}
 }
+

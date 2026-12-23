@@ -9,6 +9,8 @@ struct JournalView: View {
     @State private var editing: JournalDraft?
     @State private var correction: CompletionDateDraft?
     @State private var search = PlannerSearch()
+    @State private var remoteMatches: Set<UUID> = []
+    @State private var searchingDrive = false
     @State private var scrolledToLatest = false
 
     private var cutoff: Date { PlannerDates.shifted(PlannerDates.calendar.startOfDay(for: Date()), .day, by: -visibleDays) }
@@ -17,7 +19,7 @@ struct JournalView: View {
         let term = JournalSearchIndex.normalized(search.term)
         let calendar = PlannerDates.calendar
         let entries = Dictionary(grouping: store.journalIndex.entries.values.compactMap { entry, text in
-            (term.isEmpty ? entry.localDate >= cutoff : text.contains(term)) ? entry : nil
+            (term.isEmpty ? entry.localDate >= cutoff : text.contains(term) || remoteMatches.contains(entry.id)) ? entry : nil
         }, by: { calendar.startOfDay(for: $0.localDate) })
         let visibleRecords = store.journalIndex.completions.values.compactMap { entry, text -> (Date, CompletionRecord)? in
             let day = calendar.startOfDay(for: entry.journalDate)
@@ -67,6 +69,19 @@ struct JournalView: View {
     private func journalList(days: [Date], entries: [Date: [JournalEntry]], records: [Date: [CompletionRecord]], term: String) -> some View {
         ScrollViewReader { proxy in
             List {
+                if !term.isEmpty && store.data.hasRemotePages {
+                    Button(searchingDrive ? "正在搜尋雲端…" : "連線搜尋封存日記") {
+                        searchingDrive = true
+                        Task {
+                            defer { searchingDrive = false }
+                            do {
+                                let doc = try await store.cloud.complete(store.data)
+                                guard term == JournalSearchIndex.normalized(search.term) else { return }
+                                remoteMatches = Set(doc.journal.filter { JournalSearchIndex.normalized($0.text).contains(term) }.map(\.id))
+                            } catch { store.error = error.localizedDescription }
+                        }
+                    }.disabled(searchingDrive)
+                }
                 if term.isEmpty && hasEarlier {
                     Button("載入更早的紀錄") { visibleDays += 90 }
                         .onAppear { if scrolledToLatest { visibleDays += 90 } }
@@ -116,6 +131,7 @@ struct JournalView: View {
                 DispatchQueue.main.async { scrolledToLatest = true }
             }
             .onChange(of: term) { _, value in
+                remoteMatches = []
                 if value.isEmpty { proxy.scrollTo("latest", anchor: .bottom) }
                 else if let first = days.first { proxy.scrollTo(first, anchor: .top) }
             }
@@ -150,7 +166,9 @@ struct JournalView: View {
             CompletionRow(record: record, showSymbol: false, usesJournalDate: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Button {
-                editing = JournalDraft(entry: store.journalEntry(adding: record), completionID: record.id)
+                Task {
+                    if let full = await store.draftEntry(for:record) { editing = JournalDraft(entry:full,completionID:record.id) }
+                }
             } label: { Image(systemName: "book.closed.fill").overlay(alignment: .topTrailing) {
                 Image(systemName: "plus.circle.fill").font(.caption2).background(.background, in: Circle()).offset(x: 5, y: -3)
             }.frame(minWidth: 36, minHeight: 44) }
@@ -226,6 +244,13 @@ private struct CompletionDateEditor: View {
 }
 
 private extension PlannerStore {
+    func draftEntry(for record: CompletionRecord) async -> JournalEntry? {
+        let entry = journalEntry(adding:record)
+        guard entry.archivedDigest != nil else { return entry }
+        guard let stub = data.journal.first(where:{ $0.id == entry.id }), var full = await cloud.open(stub,store:self) else { return nil }
+        if full.sources?.contains(record.id) != true { full.text += "\n\n" + record.title }
+        return full
+    }
     var draftFile: URL? { directory?.appendingPathComponent(".planner/draft.json") }
 }
 
@@ -369,7 +394,7 @@ struct StoryLink: View {
                     store.error = "請先到日記接續或取消未完成的草稿。"; return
                 }
                 if let entry { Task { if let full = await store.cloud.open(entry,store:store) { draft = JournalDraft(entry:full) } } }
-                else { draft = JournalDraft(entry: store.journalEntry(adding: record), completionID: record.id) }
+                else { Task { if let full = await store.draftEntry(for:record) { draft = JournalDraft(entry:full,completionID:record.id) } } }
             } label: {
                 Label(entry == nil ? "加入日記" : "讀這篇日記", systemImage: entry == nil ? "book.closed" : "book")
             }

@@ -5,7 +5,8 @@ struct GoalsView: View {
     @State private var settings = false
     @State private var review = false
     @State private var newGoal = false
-    @State private var board = false
+    @AppStorage("Planner.cycleBoard") private var board = false
+    @State private var lastToday = CycleDay()
     @State private var period = CycleDay().period
     @State private var week = CycleDay().week
     var body: some View {
@@ -56,7 +57,7 @@ struct GoalsView: View {
                             Text("主題分類").tag(false)
                             Text("期週看板").tag(true)
                         }
-                    } label: { HStack { Text(board ? "期週看板":"主題分類").bold(); Image(systemName:"chevron.down").font(.caption) } }
+                    } label: { HStack { Text(board ? "期週看板":"主題分類").bold(); Image(systemName:"chevron.down").font(.caption) } }.accessibilityIdentifier("goalsMode")
                 }
                 ToolbarItem(placement: .topBarLeading) { Button { settings = true } label: { Image(systemName: "gearshape") }.accessibilityLabel("設定與備份") }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -64,10 +65,20 @@ struct GoalsView: View {
                     Button { newGoal = true } label: { Image(systemName: "plus") }.accessibilityLabel("新增目標")
                 }
             }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.significantTimeChangeNotification)) { _ in refreshDay() }
+            .onReceive(NotificationCenter.default.publisher(for:UIApplication.didBecomeActiveNotification)) { _ in refreshDay() }
             .sheet(isPresented: $settings) { SettingsView() }
             .sheet(isPresented: $review) { ReviewView() }
             .sheet(isPresented: $newGoal) { GoalEditor(initial: Goal(cycle: board ? GoalCycle(period:period,week:week):nil)) }
         }
+    }
+    private func refreshDay() {
+        let today = CycleDay()
+        if period == lastToday.period && week == lastToday.week {
+            period = today.period
+            week = today.week
+        }
+        lastToday = today
     }
 }
 
@@ -75,14 +86,13 @@ struct DomainGoalsView: View {
     @EnvironmentObject private var store: PlannerStore
     let domain: Domain
     @State private var newGoal = false
-    @State private var showPast = false
     @State private var order: EditMode = .inactive
     @State private var deleting: Goal?
     private var active: [Goal] { store.goals(in: domain, active: true) }
     private var past: [Goal] { store.goals(in: domain, active: false) }
     var body: some View {
         List {
-            if active.isEmpty { EmptyMessage(title: "從一個目標開始", symbol: domain.symbol, detail: "想在\(domain.title)方面達成什麼？點右上角新增。") }
+            if active.isEmpty && past.isEmpty { EmptyMessage(title: "從一個目標開始", symbol: domain.symbol, detail: "想在\(domain.title)方面達成什麼？點右上角新增。") }
             let groups = Set((active + past).map { $0.cycle?.period ?? Int.min }).sorted(by: >)
             ForEach(groups, id: \.self) { p in
                 Section(p == Int.min ? "待歸期" : "第 \(p) 期") {

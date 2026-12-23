@@ -88,16 +88,16 @@ struct CycleBoard: View {
         }
     }
     func meter(_ c: GoalCycle) -> some View {
-        let sorted = c.marks
+        let marks = c.marks
         return Canvas { ctx, size in
-            let n = max(c.total,sorted.count,1)
+            let n = max(c.total,marks.count,1)
             let step = size.width / CGFloat(n)
             let gap: CGFloat = step >= 4 ? 1.2 : 0
             let background = Path(CGRect(origin:.zero,size:size))
             ctx.fill(background, with:.color(.secondary.opacity(0.14)))
             var offset = 0
             for week in 0..<6 {
-                let amount = sorted.filter { $0 / 7 == week }.count
+                let amount = marks.filter { $0 / 7 == week }.count
                 let rect = CGRect(x:CGFloat(offset)*step,y:0,width:CGFloat(amount)*step,height:size.height)
                 ctx.fill(Path(rect),with:.color(Color.accentColor.opacity(week.isMultiple(of:2) ? 1:0.55)))
                 if amount > 0 && offset > 0 { ctx.fill(Path(CGRect(x:rect.minX,y:0,width:1,height:size.height)),with:.color(.white.opacity(0.8))) }
@@ -117,20 +117,20 @@ struct CycleBoard: View {
                     Text(goal.title).foregroundStyle(focus == goal.id ? Color.accentColor : .primary)
                     Text(c.label).font(.caption2).foregroundStyle(.secondary).fixedSize()
                 }.frame(width:100,alignment:.leading)
-            }.accessibilityLabel(goal.title + "，六週紀錄")
+            }.accessibilityIdentifier("detail_" + goal.title).accessibilityLabel(goal.title + "，六週紀錄")
             ZStack {
                 meter(c)
                 if output {
                     HStack(spacing:0) {
                         Button { if let d = c.units.last { change(goal,d,-1) } } label: {
                             Image(systemName:"minus").frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
-                        }.accessibilityLabel("撤銷上一單位").disabled(c.units.isEmpty)
+                        }.accessibilityIdentifier("removeUnit").accessibilityLabel("撤銷上一單位").disabled(c.units.isEmpty)
                         Button {
                             if period == today.period { change(goal,today.offset,1) }
                             else { focus = goal.id }
                         } label: {
                             Image(systemName:"plus").frame(maxWidth:.infinity,minHeight:44,alignment:.trailing).contentShape(Rectangle())
-                        }.accessibilityLabel(period == today.period ? "今天增加一單位":"選取日期").disabled(period > today.period || c.reached)
+                        }.accessibilityIdentifier("addUnit").accessibilityLabel(period == today.period ? "今天增加一單位":"選取日期").disabled(period > today.period || c.reached)
                     }.font(.caption.bold()).foregroundStyle(Color.primary).shadow(color:Color(uiColor:.systemBackground),radius:1)
                 } else {
                     Color.clear.contentShape(Rectangle()).onTapGesture { focus = focus == goal.id ? nil : goal.id }
@@ -182,6 +182,7 @@ struct CycleBoard: View {
             guard let c = goal.cycle, c.period == source else { return false }
             return copyWeek ? c.kind == .habit && c.week == previousWeek : c.kind != .habit
         }
+        guard !originals.isEmpty else { store.notice = "上一期或週沒有可複製的目標。"; return }
         let ids = Dictionary(uniqueKeysWithValues:originals.map { ($0.id, UUID()) })
         store.commit { doc in
             for var goal in originals {
@@ -206,7 +207,17 @@ struct CycleBoard: View {
                 }.padding(.horizontal,10).padding(.bottom,8).background(.background,in:RoundedRectangle(cornerRadius:16)).simultaneousGesture(swipe(true))
                 VStack(spacing:0) {
                     let selected = periods.first { $0.id == focus }
-                    if let selected { Button(selected.title + " · 收合") { focus = nil }.padding(.vertical,10) }
+                    if let selected, let c = selected.cycle {
+                        Button { focus = nil } label: {
+                            HStack {
+                                Text(selected.title).lineLimit(1)
+                                Spacer()
+                                if c.kind == .frequency { Text("目標每週 \(c.quota) 天") }
+                                else { Text("建議每週 " + String(format:"%.1f",Double(c.total)/6) + c.unit) }
+                                Image(systemName:"chevron.up")
+                            }.padding(.vertical,10)
+                        }
+                    }
                     else { heading(false) }
                     HStack(spacing:0) {
                         Color.clear.frame(width:selected == nil ? 89:53,height:1)
@@ -234,7 +245,8 @@ struct CycleBoard: View {
                     }
                 }.foregroundStyle(Color.accentColor)
             }.font(.subheadline).buttonStyle(.plain).padding(.horizontal,10)
-        }.confirmationDialog("建立新目標並將進度歸零？",isPresented:$copy,titleVisibility:.visible) {
+        }.onChange(of: period) { _,_ in focus = nil }
+        .confirmationDialog("建立新目標並將進度歸零？",isPresented:$copy,titleVisibility:.visible) {
             Button("複製設定") { duplicate() }
         }.sheet(isPresented:$sorting) {
             NavigationStack {
