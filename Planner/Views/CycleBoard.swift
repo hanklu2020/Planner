@@ -49,6 +49,7 @@ struct CycleBoard: View {
     @Binding var week: Int
     @State private var focus: UUID?
     @State private var edit: Cell?
+    @State private var sorting = false
     @State private var copy = false
     @State private var copyWeek = false
     struct Cell: Identifiable { let id: UUID; let day: Int }
@@ -65,14 +66,14 @@ struct CycleBoard: View {
     }
     func shift(_ upper: Bool, _ n: Int) {
         if upper {
-            period += n; focus = nil
+            period = min(50000,max(-50000,period+n)); focus = nil
             week = period == CycleDay().period ? CycleDay().week : period < CycleDay().period ? 5 : 0
         } else { week = min(5,max(0,week+n)) }
     }
     func swipe(_ upper: Bool) -> some Gesture {
         DragGesture(minimumDistance: 28).onEnded { value in
             let x = value.translation.width
-            if abs(x) > max(40,abs(value.translation.height)*1.5) { shift(upper,x < 0 ? 1 : -1) }
+            if (upper || focus == nil) && abs(x) > max(40,abs(value.translation.height)*1.5) { shift(upper,x < 0 ? 1 : -1) }
         }
     }
     func heading(_ upper: Bool) -> some View {
@@ -87,7 +88,7 @@ struct CycleBoard: View {
         }
     }
     func meter(_ c: GoalCycle) -> some View {
-        let sorted = c.marks.sorted()
+        let sorted = c.marks
         return Canvas { ctx, size in
             let n = max(c.total,sorted.count,1)
             let step = size.width / CGFloat(n)
@@ -136,6 +137,7 @@ struct CycleBoard: View {
                 }
             }.frame(height:44)
             Text("\(c.count)/\(c.total)").monospacedDigit().frame(minWidth:43)
+                .foregroundStyle(c.count > c.total ? Color.orange : Color.primary)
             Text(c.average(today),format:.number.precision(.fractionLength(1))).monospacedDigit().frame(width:37,alignment:.trailing)
                 .foregroundStyle(!output && period <= today.period && c.average(today) < Double(c.quota) ? Color.orange : Color.secondary)
                 .accessibilityLabel(output ? "建議週均 \(c.average(today))":"實際週均 \(c.average(today))，目標 \(c.quota)")
@@ -225,6 +227,7 @@ struct CycleBoard: View {
                 HStack {
                     Button("回到今天") { period = CycleDay().period; week = CycleDay().week; focus = nil }
                     Spacer()
+                    Button("排序") { sorting = true }
                     Menu("沿用設定") {
                         Button("複製上期目標") { copyWeek = false; copy = true }
                         Button("複製上週習慣") { copyWeek = true; copy = true }
@@ -233,6 +236,27 @@ struct CycleBoard: View {
             }.font(.subheadline).buttonStyle(.plain).padding(.horizontal,10)
         }.confirmationDialog("建立新目標並將進度歸零？",isPresented:$copy,titleVisibility:.visible) {
             Button("複製設定") { duplicate() }
+        }.sheet(isPresented:$sorting) {
+            NavigationStack {
+                List {
+                    ForEach([false,true],id:\.self) { reached in
+                        let subset = rows.filter { $0.cycle?.reached == reached }
+                        Section(reached ? "已達標" : "進行中") {
+                            ForEach(subset) { Text($0.title) }
+                                .onMove { offsets, target in
+                                    var order = subset.map(\.id)
+                                    order.move(fromOffsets:offsets,toOffset:target)
+                                    store.commit { doc in
+                                        for i in doc.goals.indices {
+                                            if let n = order.firstIndex(of:doc.goals[i].id) { doc.goals[i].cycle?.rank = n }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }.environment(\.editMode,.constant(.active)).navigationTitle("看板排序")
+                .toolbar { Button("完成") { sorting = false } }
+            }
         }.sheet(item:$edit) { cell in
             if let goal = store.goal(cell.id), let c = goal.cycle {
                 let n = c.units.filter { $0 == cell.day }.count

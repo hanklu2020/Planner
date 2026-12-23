@@ -188,7 +188,6 @@ struct TaskRow: View {
     private var taskLabel: some View {
         let goal = store.goal(task.goalID)
         let hasFocus = task.isDayFocus
-            && task.schedule?.appears(in: Date(), scale: .day) == true
         return VStack(alignment: .leading, spacing: 4) {
             Text(task.title).foregroundStyle(task.cancelled ? .secondary : .primary)
                 .strikethrough(task.isDone || task.cancelled).fixedSize(horizontal: false, vertical: true)

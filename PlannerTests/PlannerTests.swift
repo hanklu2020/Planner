@@ -205,3 +205,23 @@ final class PlannerTests: XCTestCase {
         return (PlannerStore(folderStorage: false, disk: PlannerDisk(directory: directory), defaults: defaults), directory, defaults, suite)
     }
 }
+
+
+extension PlannerTests {
+    @MainActor
+    func testFocusPersistsAndMovesOnlySelectedTask() throws {
+        let (store,directory,defaults,suite) = makeStore()
+        defer { try? FileManager.default.removeItem(at:directory); defaults.removePersistentDomain(forName:suite) }
+        let day = CycleDay.date(61,4)
+        let next = CycleDay.date(61,5)
+        let tasks = (0..<4).map { PlannerTask(title:"Focus "+String($0),schedule:Schedule(day)) }
+        for task in tasks { XCTAssertTrue(store.saveTask(task)); store.toggleFocus(task.id,on:day) }
+        XCTAssertEqual(store.data.tasks.filter(\.isDayFocus).count,3)
+        XCTAssertEqual(try PlannerDisk(directory:directory).load().tasks.filter(\.isDayFocus).count,3)
+        XCTAssertTrue(store.schedule([tasks[1].id],to:Schedule(next)))
+        XCTAssertEqual(store.task(tasks[1].id)?.focusDate,next)
+        XCTAssertEqual(store.task(tasks[0].id)?.focusDate,day)
+        store.toggleFocus(tasks[1].id,on:next)
+        XCTAssertNil(store.task(tasks[1].id)?.focusDate)
+    }
+}

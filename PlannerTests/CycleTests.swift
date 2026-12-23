@@ -81,3 +81,27 @@ final class CycleTests: XCTestCase {
         try pdf.write(to:FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("WrappedJournal.pdf"))
     }
 }
+
+extension CycleTests {
+    func testRecoveryReleasesDiskAndRetainsSharedPicture() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let vault = SQLiteVault(directory:folder)
+        let today = CycleDay.date(61,0)
+        let shared = Data(repeating:123,count:200000)
+        var doc = PlannerDocument()
+        doc.journal = [
+            JournalEntry(text:"Old\u{fffc}\u{fffc}",images:[JournalImage(jpeg:shared),JournalImage(jpeg:Data(repeating:32,count:1000000))],day:"2026-01-03"),
+            JournalEntry(text:"Recent\u{fffc}",images:[JournalImage(jpeg:shared)],day:"2026-12-27")
+        ]
+        try vault.save(doc)
+        func size() throws -> Int { try Data(contentsOf:vault.file).count }
+        let before = try size()
+        let local = try doc.releasingVerified(doc,today:today,verifiedBooks:["2026"],pending:false,editing:false)
+        try vault.save(local)
+        let after = try size()
+        XCTAssertLessThan(after,before-800000)
+        XCTAssertEqual(try vault.load()?.journal.last,doc.journal.last)
+        print("ARCHIVE_DISK_BYTES",before,after)
+    }
+}

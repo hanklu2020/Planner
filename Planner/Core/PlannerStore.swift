@@ -136,6 +136,20 @@ final class PlannerStore: ObservableObject {
     func commit(_ change: (inout PlannerDocument) -> Void) -> Bool {
         guard !recoveryRequired, !loading else { error = "請先選擇資料夾或重新開始。"; return false }
         var next = data; change(&next)
+        // Preserve an existing star on a day-to-day move if the destination has room.
+        if data.tasks != next.tasks {
+        let oldTasks = Dictionary(uniqueKeysWithValues:data.tasks.map { ($0.id,$0) })
+        var slots = Dictionary(grouping:next.tasks.filter(\.isDayFocus)) { PlannerDates.calendar.startOfDay(for:$0.schedule!.date) }.mapValues(\.count)
+        for i in next.tasks.indices {
+            let task = next.tasks[i]
+            guard task.isOpen, let previous = oldTasks[task.id], previous.schedule != task.schedule, previous.isDayFocus, !task.isDayFocus else { continue }
+            next.tasks[i].focusDate = nil
+            if let target = task.schedule, target.scale == .day {
+                let day = PlannerDates.calendar.startOfDay(for:target.date)
+                if slots[day,default:0] < 3 { next.tasks[i].focusDate = day; slots[day,default:0] += 1 }
+            }
+        }
+        }
         next.captureCompletions()
         do {
             _ = try next.validated()

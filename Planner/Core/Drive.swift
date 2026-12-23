@@ -15,6 +15,7 @@ struct DriveIndex: Codable {
         let version: String
         let source: String
         let digest: String
+        var layout: Int?
     }
     var format = 1
     var root: String
@@ -333,7 +334,8 @@ struct Drive {
             guard let document = edition.sources[name] ?? edition.books[name] else { throw Self.failure }
             let hash = try Edition.hash(document)
             let parent = index.folder(name)
-            if let prior = previous[name], prior.source == hash {
+            let layout: Int? = name.hasPrefix("Journal-") && name.hasSuffix(".pdf") ? 2 : nil
+            if let prior = previous[name], prior.source == hash, prior.layout == layout {
                 let (current, _) = try await checked(prior.id, name, parent)
                 if current.version != prior.version {
                     _ = try await verifiedItem(prior, name: name, parent: parent)
@@ -360,7 +362,7 @@ struct Drive {
             _ = try await checked(parent, parent == index.people ? "Contacts" : "Journal", index.root)
             let uploaded = try await create(name, parent: parent, bytes: bytes)
             let verified = try await verifiedUpload(uploaded, name: name, parent: parent, expected: bytes)
-            next[name] = DriveIndex.Item(id: uploaded.id, version: verified.version, source: hash, digest: SQLiteVault.digest(bytes))
+            next[name] = DriveIndex.Item(id: uploaded.id, version: verified.version, source: hash, digest: SQLiteVault.digest(bytes), layout: layout)
         }
         if let receipt, next.count == previous.count, next.allSatisfy({ previous[$0.key]?.id == $0.value.id }) {
             return receipt
