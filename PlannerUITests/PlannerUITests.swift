@@ -47,6 +47,18 @@ final class PlannerUITests: XCTestCase {
         XCTAssertTrue(app.buttons["新增聯絡人"].exists)
     }
 
+    // After an alert or sheet dismisses, the simulator sometimes reports
+    // an empty AX visible frame even for a row that is fully on screen.
+    @MainActor
+    private func tapVisible(_ item: XCUIElement, in app: XCUIApplication) {
+        XCTAssertTrue(item.waitForExistence(timeout: 10))
+        let frame = item.frame
+        XCTAssertFalse(frame.isEmpty)
+        XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)))
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+    }
+
     @MainActor
     func testAttentionSwipeDeletionKeepsNeighborAndHonorsCancel() {
         let app = XCUIApplication(); app.launch(); prepare(app)
@@ -74,10 +86,16 @@ final class PlannerUITests: XCTestCase {
         XCTAssertTrue(neighborRow.exists)
 
         func showConfirmation(for row: XCUIElement, title: String) -> XCUIElement {
-            row.swipeLeft()
+            XCTAssertTrue(row.waitForExistence(timeout: 8))
+            let frame = row.frame
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(app.frame.contains(CGPoint(x: frame.midX, y: frame.midY)))
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let start = origin.withOffset(CGVector(dx: app.frame.width * 0.68, dy: frame.midY))
+            start.press(forDuration: 0.04, thenDragTo: origin.withOffset(CGVector(dx: 36, dy: frame.midY)))
             let action = app.buttons["刪除"].firstMatch
             XCTAssertTrue(action.waitForExistence(timeout: 8))
-            action.tap()
+            tapVisible(action, in: app)
             let alert = app.alerts["刪除任務？"]
             XCTAssertTrue(alert.waitForExistence(timeout: 5))
             XCTAssertTrue(alert.staticTexts[title].exists)
@@ -98,6 +116,13 @@ final class PlannerUITests: XCTestCase {
         let neighborRemoved = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: neighborRow)
         XCTAssertEqual(XCTWaiter.wait(for: [neighborRemoved], timeout: 5), .completed)
         XCTAssertEqual(app.state, .runningForeground)
+        app.terminate()
+        app.launch()
+        prepare(app)
+        app.buttons["filter_待處理"].tap()
+        XCTAssertFalse(targetRow.exists)
+        XCTAssertFalse(neighborRow.exists)
+        XCTAssertEqual(app.state, .runningForeground)
     }
 
     @MainActor
@@ -111,14 +136,15 @@ final class PlannerUITests: XCTestCase {
             app.textFields["taskTitle"].tap(); app.textFields["taskTitle"].typeText(name + suffix)
             app.buttons["saveTask"].tap()
         }
-        app.buttons["planActions"].tap()
+        tapVisible(app.buttons["planActions"], in: app)
         app.buttons["選取"].tap()
         app.buttons["選取：整理資料\(suffix)"].tap()
         app.buttons["選取：準備報告\(suffix)"].tap()
         app.buttons["安排日期"].tap()
         app.buttons["schedule_下週"].tap()
+        XCTAssertTrue(app.buttons["planActions"].waitForExistence(timeout: 8))
         XCTAssertFalse(app.staticTexts["整理資料\(suffix)"].exists)
-        app.buttons["planActions"].tap()
+        tapVisible(app.buttons["planActions"], in: app)
         app.buttons["全部任務"].tap()
         app.buttons["安排日期：整理資料\(suffix)"].tap()
         app.buttons["clearSchedule"].tap()

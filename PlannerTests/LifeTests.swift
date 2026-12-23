@@ -55,6 +55,9 @@ final class LifeTests: XCTestCase {
         XCTAssertTrue(restored.tasks.isEmpty)
         for book in [Book.contacts, .journal(String(first.calendarDay.prefix(4)))] {
             let bytes = try book.render(restored)
+            let target = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let name = book == .contacts ? "SyntheticContacts.pdf" : "SyntheticJournal.pdf"
+            try bytes.write(to: target.appendingPathComponent(name), options: .atomic)
             let pdf = try XCTUnwrap(PDFDocument(data: bytes))
             XCTAssertGreaterThan(pdf.pageCount, 0)
             XCTAssertFalse((pdf.string ?? "").contains("NOT_FOR_PRINT"))

@@ -8,7 +8,7 @@ permissions:
 jobs:
   build:
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
@@ -37,6 +37,15 @@ jobs:
           print(result)
           assert result['passedTests'] >= 40 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
+      - name: Collect only test-generated books
+        run: |
+          SIM_DIR=$(xcrun simctl get_app_container "$PLANNER_SIMULATOR_ID" com.personalplanner.mvp data)
+          mkdir sample-books
+          cp "$SIM_DIR/Documents/SyntheticContacts.pdf" "$SIM_DIR/Documents/SyntheticJournal.pdf" sample-books/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Synthetic-books
+          path: sample-books
       - name: iPhone interface and deletion tests
         if: always() && !cancelled()
         run: |
@@ -59,7 +68,7 @@ jobs:
             PlannerUITests.json
   package:
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install XcodeGen
