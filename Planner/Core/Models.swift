@@ -207,6 +207,7 @@ struct JournalImage: Codable, Identifiable, Equatable {
 }
 
 struct JournalEntry: Codable, Identifiable, Equatable {
+    var archivedDigest: String?
     var id = UUID()
     var date = Date()
     var text = ""

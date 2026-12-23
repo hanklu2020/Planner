@@ -78,8 +78,13 @@ struct JournalView: View {
                 ForEach(days, id: \.self) { day in
                     Section(PlannerDates.text(day, "yyyy年 M月d日 EEEE")) {
                         ForEach((entries[day] ?? []).sorted { $0.date < $1.date }) { entry in
-                            Button { editing = JournalDraft(entry: entry) } label: {
+                            Button {
+                                Task {
+                                    if let full = await store.cloud.open(entry,store:store) { editing = JournalDraft(entry:full) }
+                                }
+                            } label: {
                                 VStack(alignment: .leading, spacing: 1) {
+                                    if entry.archivedDigest != nil { Label("連線開啟日記",systemImage:"icloud.and.arrow.down") }
                                     ForEach(Array(entry.paragraphs.enumerated()), id: \.offset) { i, body in
                                         if !body.isEmpty { Text(body) }
                                         if let images = entry.images, i < images.count, let image = UIImage(data: images[i].jpeg) {
@@ -363,7 +368,7 @@ struct StoryLink: View {
                 if let file = store.draftFile, FileManager.default.fileExists(atPath: file.path) {
                     store.error = "請先到日記接續或取消未完成的草稿。"; return
                 }
-                if let entry { draft = JournalDraft(entry: entry) }
+                if let entry { Task { if let full = await store.cloud.open(entry,store:store) { draft = JournalDraft(entry:full) } } }
                 else { draft = JournalDraft(entry: store.journalEntry(adding: record), completionID: record.id) }
             } label: {
                 Label(entry == nil ? "加入日記" : "讀這篇日記", systemImage: entry == nil ? "book.closed" : "book")

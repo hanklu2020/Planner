@@ -20,6 +20,7 @@ enum BackupArchive {
     static let maximumBytes = 128 * 1024 * 1024
 
     static func make(_ document: PlannerDocument, date: Date = Date()) throws -> Data {
+        try document.requireComplete()
         _ = try document.validated()
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -86,3 +87,4 @@ enum BackupArchive {
         return PreparedBackup(createdAt: manifest.createdAt, document: document)
     }
 }
+

@@ -34,7 +34,24 @@ final class CloudSync: ObservableObject {
             await sync(store, client: receipt.client, action: .send)
         }
     }
-    enum Action { case login, send, restore }
+    func complete(_ doc: PlannerDocument, year: String? = nil, id: UUID? = nil) async throws -> PlannerDocument {
+        guard doc.hasRemotePages else { return doc }
+        guard let saved = receipt else { throw Drive.failure }
+        let stamp = generation
+        let token = try await login.token(saved.client,interactive:false)
+        let full = try await Drive(token:token,client:saved.client).materialize(doc,receipt:saved,year:year,id:id)
+        guard stamp == generation, receipt == saved else { throw Drive.failure }
+        return full
+    }
+    func open(_ entry: JournalEntry, store: PlannerStore) async -> JournalEntry? {
+        guard entry.archivedDigest != nil else { return entry }
+        do {
+            let full = try await complete(store.data,id:entry.id)
+            guard store.data.journal.contains(entry) else { throw Drive.failure }
+            return full.journal.first { $0.id == entry.id }
+        } catch { store.error = "需要連線讀取舊日記。"+error.localizedDescription; return nil }
+    }
+    enum Action { case login, send, restore, verify, release }
     func sync(_ store: PlannerStore, client: String, action: Action) async {
         guard !busy, let binding, !store.loading, !store.recoveryRequired else { return }
         let stamp = generation
@@ -52,13 +69,34 @@ final class CloudSync: ObservableObject {
                 guard generation == stamp, !store.saveFailed else { throw Drive.problem("儲存本機資料", "工作區切換或尚未成功儲存") }
                 let snapshot = store.data
                 pending = true
-                let result = try await drive.publish(snapshot, receipt: receipt)
+                let full = try await drive.materialize(snapshot,receipt:receipt)
+                guard generation == stamp else { throw Drive.failure }
+                let result = try await drive.publish(full, receipt: receipt)
                 try JSONEncoder().encode(result).write(to: binding, options: [.atomic, .completeFileProtection])
                 guard generation == stamp else { return }
                 receipt = result
                 pending = store.data != snapshot
                 if pending { Task { self.schedule(store) } }
                 message = pending ? "新修改仍待上傳。" : "已驗證原稿與 PDF。"
+            case .verify, .release:
+                guard let saved = receipt else { throw Drive.failure }
+                await store.flush()
+                let local = store.data
+                let full = try await drive.materialize(local,receipt:saved)
+                let restored = try await drive.restore(verifying:saved)
+                guard generation == stamp, !store.saveFailed, store.data == local,
+                      Edition(full).sources == Edition(restored).sources else { throw Drive.problem("核對還原結果","請先同步最新修改") }
+                pending = false
+                message = "已讀回並核對全部原稿與 PDF，未更動雲端內容。"
+                if action == .release && Edition.maintenanceEnabled {
+                    guard let folder = store.directory, !FileManager.default.fileExists(atPath:folder.appendingPathComponent(".planner/draft.json").path) else { throw Drive.failure }
+                    let years = Set(restored.journal.map { String($0.calendarDay.prefix(4)) })
+                    let trimmed = try full.releasingVerified(restored,today:Date(),verifiedBooks:years,pending:false,editing:false)
+                    guard store.commit({ $0 = trimmed }) else { throw Drive.failure }
+                    await store.flush()
+                    guard !store.saveFailed else { throw Drive.failure }
+                    message = "已釋放通過核對的舊日記。"
+                }
             case .restore:
                 let restored = try await drive.restore()
                 guard generation == stamp else { return }
@@ -67,7 +105,15 @@ final class CloudSync: ObservableObject {
                 }
             }
         } catch {
-            if generation == stamp { message = error.localizedDescription }
+            if generation == stamp {
+                message = error.localizedDescription
+                if automatic && action == .send && (error is URLError || message.contains("網路請求失敗") || message.contains("HTTP 5")) {
+                    job = Task { [weak store] in
+                        try? await Task.sleep(for:.seconds(120))
+                        if !Task.isCancelled, let store, generation == stamp { schedule(store) }
+                    }
+                }
+            }
         }
     }
     func setAutomatic(_ enabled: Bool, store: PlannerStore) {
@@ -98,6 +144,10 @@ private struct CloudControls: View {
             if let receipt = cloud.receipt {
                 LabeledContent("最近出版", value: receipt.date.formatted())
                 Toggle("自動更新原稿與 PDF", isOn: Binding(get: { cloud.automatic }, set: { cloud.setAutomatic($0, store: store) }))
+                Button("唯讀驗證 Drive 還原") { run(.verify) }
+                if Edition.maintenanceEnabled {
+                    Button("核對並釋放超過 31 天的日記") { run(.release) }
+                }
                 if cloud.pending { Text("待核對本機變更").font(.caption) }
             }
             Button("立即更新 Drive") { send = true }
@@ -127,3 +177,4 @@ private struct CloudControls: View {
         Task { await cloud.sync(store, client: client, action: action) }
     }
 }
+

@@ -213,7 +213,7 @@ struct Drive {
     private func recoverSource(_ name: String, parent: String, document: PlannerDocument, hash: String) async throws -> DriveIndex.Item? {
         let candidates = try await list("'\(parent)' in parents and trashed=false and name='\(name)' and appProperties has { key='planner' and value='life-1' }",
                                         step: "尋找待發布 " + name)
-        for candidate in candidates {
+        for candidate in candidates.prefix(5) {
             let (bytes, confirmed) = try await stableRead(candidate.id, name: name, parent: parent)
             guard let part = try? Edition.unpack(bytes), part == document,
                   try Edition.hash(part) == hash else { continue }
@@ -234,10 +234,27 @@ struct Drive {
         _ = try await checked(index.people, "Contacts", root)
         return (index, file)
     }
-    func restore() async throws -> PlannerDocument {
+    func readMonth(_ month: String, receipt: DriveReceipt) async throws -> PlannerDocument {
+        let (owner, root) = try await location()
+        guard receipt.owner == owner, receipt.client == client, root?.id == receipt.root else { throw Self.failure }
+        let (index,file) = try await readIndex(receipt.root,owner:owner)
+        let name = "Journal-" + month + ".sqlite"
+        guard file.id == receipt.index, file.version == receipt.version, let item = index.items[name] else { throw Self.failure }
+        let (bytes,_) = try await verifiedItem(item,name:name,parent:index.journal)
+        let doc = try Edition.unpack(bytes)
+        try doc.requireComplete()
+        guard try Edition.hash(doc) == item.source, Edition(doc).sources[name] == doc else { throw Self.failure }
+        _ = try await checked(file.id,"Planner.json",receipt.root,version:receipt.version)
+        return doc
+    }
+    func restore(verifying receipt: DriveReceipt? = nil) async throws -> PlannerDocument {
         let (owner, location) = try await location()
         guard let root = location else { throw Self.problem("還原", "找不到 Planner 資料夾") }
         let (index, file) = try await readIndex(root.id, owner: owner)
+        if let receipt {
+            guard receipt.owner == owner, receipt.client == client, receipt.root == root.id,
+                  receipt.index == file.id, receipt.version == file.version else { throw Self.failure }
+        }
         var parts: [String: PlannerDocument] = [:]
         for (name, item) in index.items where name.hasSuffix(".sqlite") {
             let (data, _) = try await verifiedItem(item, name: name, parent: index.folder(name))
@@ -245,11 +262,21 @@ struct Drive {
             guard try Edition.hash(part) == item.source else { throw Self.problem("還原 " + name, "解包後原稿摘要不符") }
             parts[name] = part
         }
+        let restored = try Edition.restore(parts)
+        try restored.requireComplete()
+        if receipt != nil {
+            for (name,item) in index.items where name.hasSuffix(".pdf") {
+                let (pdf,_) = try await verifiedItem(item,name:name,parent:index.folder(name))
+                guard pdf.starts(with:Data("%PDF-".utf8)), let book = Edition(restored).books[name],
+                      try Edition.hash(book) == item.source else { throw Self.failure }
+            }
+        }
         try await checkRoot(root.id)
         _ = try await checked(file.id, "Planner.json", root.id, version: file.version)
-        return try Edition.restore(parts)
+        return restored
     }
     func publish(_ doc: PlannerDocument, receipt: DriveReceipt?) async throws -> DriveReceipt {
+        try doc.requireComplete()
         let (owner, existing) = try await location()
         var index: DriveIndex
         if let receipt {
@@ -315,7 +342,7 @@ struct Drive {
             }
             try await checkRoot(index.root)
             _ = try await checked(parent, parent == index.people ? "Contacts" : "Journal", index.root)
-            if receipt == nil, name.hasSuffix(".sqlite"),
+            if name.hasSuffix(".sqlite"),
                let recovered = try await recoverSource(name, parent: parent, document: document, hash: hash) {
                 next[name] = recovered; continue
             }
@@ -363,3 +390,4 @@ struct Drive {
         return DriveReceipt(root: index.root, owner: owner, index: file.id, version: confirmed.version, date: index.timestamp, client: client)
     }
 }
+

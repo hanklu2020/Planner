@@ -167,8 +167,11 @@ final class BookPreview: ObservableObject {
         Task {
             defer { busy = false }
             do {
+                let complete: PlannerDocument
+                if case .journal(let year) = book { complete = try await store.cloud.complete(snapshot,year:year) }
+                else { complete = snapshot }
                 let url = try await Task.detached(priority: .userInitiated) {
-                    let data = try book.render(snapshot)
+                    let data = try book.render(complete)
                     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
                     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                     let url = folder.appendingPathComponent(book.name + ".pdf")

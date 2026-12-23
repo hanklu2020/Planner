@@ -109,7 +109,7 @@ final class PlannerStore: ObservableObject {
     }
     func backupFolder(to folder: URL) async {
         loading = true; defer { loading = false }
-        do { _ = try await files.copy(data, to: folder); notice = "已另存完整備份。" }
+        do { _ = try await files.copy(cloud.complete(data), to: folder); notice = "已另存完整備份。" }
         catch { self.error = error.localizedDescription }
     }
     func reloadFolder() async {
@@ -333,6 +333,7 @@ final class PlannerStore: ObservableObject {
     func deleteGoal(_ id: UUID) {
         if commit({ document in
             document.goals.removeAll { $0.id == id }
+            for i in document.goals.indices where document.goals[i].cycle?.linked == id { document.goals[i].cycle?.linked = nil }
             document.reviews.removeAll { $0.goalID == id }
             for i in document.tasks.indices where document.tasks[i].goalID == id { document.tasks[i].goalID = nil }
         }), pendingGoalID == id { pendingGoalID = nil }
@@ -627,6 +628,7 @@ final class PlannerStore: ObservableObject {
 
     @discardableResult
     func saveJournal(_ input: JournalEntry, source: UUID? = nil) -> Bool {
+        guard input.archivedDigest == nil else { error = "請先連線取回舊日記。"; return false }
         var entry = input
         if entry.day == nil { entry.pinDate() }
         guard !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
@@ -677,7 +679,7 @@ final class PlannerStore: ObservableObject {
     }
     func exportArchive() async throws -> Data {
         guard !recoveryRequired, !loading else { throw PlannerError.invalidBackup("請先開啟 Planner 資料。") }
-        let snapshot = data
+        let snapshot = try await cloud.complete(data)
         return try await Task.detached(priority: .userInitiated) { try BackupArchive.make(snapshot) }.value
     }
 
@@ -686,7 +688,8 @@ final class PlannerStore: ObservableObject {
         loading = true
         defer { loading = false }
         do {
-            let current = recoveryRequired ? nil : data
+            let current: PlannerDocument?
+            if recoveryRequired { current = nil } else { current = try await cloud.complete(data) }
             try adopt(await files.restore(backup.document, preserving: current))
             return true
         } catch {
@@ -698,6 +701,7 @@ final class PlannerStore: ObservableObject {
     func exportData() throws -> Data {
         guard !recoveryRequired else { throw PlannerError.invalidBackup("請先還原資料，避免匯出空白內容。") }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try data.requireComplete()
         return try encoder.encode(data)
     }
     @discardableResult

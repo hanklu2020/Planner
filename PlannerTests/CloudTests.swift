@@ -213,3 +213,41 @@ final class CloudTests: XCTestCase {
         await refuses { try await drive.publish(first, receipt: next) }
     }
 }
+
+
+extension CloudTests {
+    func testVerifiedReleaseAndRehydrate() async throws {
+        let server = DriveFixture()
+        let drive = Drive(token:"fixture",client:"test",transport:server.respond)
+        let date = CycleDay.date(60,41)
+        var d = PlannerDocument()
+        for age in [30,31,32,33] {
+            let day = PlannerDates.shifted(date,.day,by:-age)
+            d.journal.append(JournalEntry(date:day,text:String(repeating:"Synthetic ",count:150),day:PlannerDates.text(day,"yyyy-MM-dd")))
+        }
+        let receipt = try await drive.publish(d,receipt:nil)
+        let restored = try await drive.restore(verifying:receipt)
+        let keep = try d.releasingVerified(restored,today:date,verifiedBooks:["2026"],pending:true,editing:false)
+        XCTAssertEqual(keep,d)
+        let local = try d.releasingVerified(restored,today:date,verifiedBooks:["2026"],pending:false,editing:false)
+        XCTAssertEqual(local.journal.map { $0.archivedDigest != nil },[false,false,true,true])
+        XCTAssertThrowsError(try BackupArchive.make(local))
+        await refuses { try await drive.publish(local,receipt:receipt) }
+        server.offline = true
+        await refuses { try await drive.materialize(local,receipt:receipt) }
+        server.offline = false
+        let page = try await drive.materialize(local,receipt:receipt,id:d.journal[2].id)
+        XCTAssertEqual(page.journal[2],d.journal[2])
+        XCTAssertTrue(page.hasRemotePages)
+        var full = try await drive.materialize(page,receipt:receipt)
+        XCTAssertEqual(full,d)
+        full.journal[2].day = "2025-12-31"
+        full.journal[2].text = "Changed"
+        full.journal.removeLast()
+        let second = try await drive.publish(full,receipt:receipt)
+        let check = try await drive.restore(verifying:second)
+        XCTAssertEqual(check.journal.count,3)
+        XCTAssertTrue(check.journal.contains(full.journal[2]))
+        XCTAssertFalse(check.journal.contains(d.journal[3]))
+    }
+}

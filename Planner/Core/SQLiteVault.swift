@@ -10,7 +10,7 @@ final class SQLiteVault {
     init(directory: URL) { self.directory = directory }
     private let invalid = PlannerError.invalidBackup("無法讀寫完整的 Planner 資料庫，請檢查空間或還原副本。")
 
-    private func access<T>(_ writing: Bool, _ body: (OpaquePointer) throws -> T) throws -> T {
+    private func access<T>(_ writing: Bool, compact: Bool = false, _ body: (OpaquePointer) throws -> T) throws -> T {
         let scoped = directory.startAccessingSecurityScopedResource()
         defer { if scoped { directory.stopAccessingSecurityScopedResource() } }
         var folder = file.deletingLastPathComponent()
@@ -29,6 +29,7 @@ final class SQLiteVault {
         defer { sqlite3_exec(db, "ROLLBACK", nil, nil, nil) }
         let result = try body(db)
         try run(db, "COMMIT")
+        if compact { try? run(db, "VACUUM") }
         return result
     }
 
@@ -70,7 +71,7 @@ final class SQLiteVault {
     static func digest(_ data: Data) -> String { Data(SHA256.hash(data: data)).base64EncodedString() }
 
     func save(_ document: PlannerDocument) throws {
-        let next = try access(true) { db in
+        let next = try access(true, compact: document.hasRemotePages) { db in
             try run(db, "CREATE TABLE IF NOT EXISTS records(key TEXT PRIMARY KEY, value BLOB NOT NULL)")
             let previous = try header(db)
             guard previous?.revision == revision else { throw PlannerError.invalidBackup("資料已在別處更新，請先匯出修改並重新載入。") }
@@ -129,3 +130,4 @@ final class SQLiteVault {
         return result.document
     }
 }
+
