@@ -1,0 +1,70 @@
+name: Verify Planner release artifacts
+on:
+  push:
+    branches: ['codex/audit-planner-316']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check the selected source run and wait for its samples
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/51392263288 --jq .head_sha)" = "2be0b00079f773a049f364de7a293361595bf5da"
+          for n in $(seq 1 50); do
+            if gh api repos/$GITHUB_REPOSITORY/actions/runs/51392263288/artifacts --jq '.artifacts[].name' | grep -q Synthetic-books; then exit 0; fi
+            sleep 12
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51392263288
+          github-token: ${{ github.token }}
+          name: Planner-IPA
+      - uses: actions/download-artifact@v4
+        with:
+          run-id: 51392263288
+          github-token: ${{ github.token }}
+          name: Synthetic-books
+      - name: Verify ARM64, identity, permissions and content
+        run: |
+          mkdir publish
+          mv Planner-3.1.0.ipa publish/Planner-3.1.0-Build316.ipa
+          mv WrappedJournal.pdf publish/Journal-2026.pdf
+          mv SyntheticContacts.pdf publish/Contacts.pdf
+          sha256sum publish/*
+          python3 - <<'PY'
+          import plistlib,zipfile,struct
+          z=zipfile.ZipFile('publish/Planner-3.1.0-Build316.ipa')
+          assert z.testzip() is None
+          root='Payload/Planner.app/'
+          i=plistlib.loads(z.read(root+'Info.plist'))
+          assert i['CFBundleIdentifier']=='com.personalplanner.mvp'
+          assert i['CFBundleShortVersionString']=='3.1.0' and str(i['CFBundleVersion'])=='316'
+          assert i['MinimumOSVersion']=='17.0'
+          exe=root+i['CFBundleExecutable']
+          assert (z.getinfo(exe).external_attr>>16)&0o111
+          assert struct.unpack_from('<II',z.read(exe))==(0xfeedfacf,0x100000c)
+          print('Verified device binary and plist')
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+          for f in publish/*.pdf; do pdfinfo "$f" | grep Pages; pdftotext -layout "$f" -; done
+          pdftotext publish/Journal-2026.pdf - | grep 清晨
+          pdftotext publish/Contacts.pdf - | grep 人脈
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Planner-3.1.0-Build316
+          path: publish/
+      - name: Validate both PDF/A-2u documents
+        run: |
+          curl --retry 3 -fsSL https://software.verapdf.org/releases/verapdf-installer.zip -o vera.zip
+          unzip -qo vera.zip
+          printf '1\n%s\nO\n1\nN\nY\nN\nN\n1\n1\n1\n' "$PWD/validator" > choices
+          bash vera*/verapdf-install <choices
+          validator/verapdf -f 2u --format text publish/*.pdf | tee validation.txt
+          test "$(grep -c '^PASS ' validation.txt)" -eq 2
