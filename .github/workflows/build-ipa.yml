@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -42,7 +42,7 @@ jobs:
         run: |
           SIM_DIR=$(xcrun simctl get_app_container "$PLANNER_SIMULATOR_ID" com.personalplanner.mvp data)
           mkdir sample-books
-          cp "$SIM_DIR/Documents/SyntheticContacts.pdf" "$SIM_DIR/Documents/SyntheticJournal.pdf" sample-books/
+          cp "$SIM_DIR/Documents/SyntheticContacts.pdf" "$SIM_DIR/Documents/SyntheticJournal.pdf" "$SIM_DIR/Documents/WrappedJournal.pdf" sample-books/
       - uses: actions/upload-artifact@v4
         with:
           name: Synthetic-books
@@ -72,7 +72,7 @@ jobs:
             failure-attachments/
             PlannerUITests.xcresult/Info.plist
   package:
-    runs-on: macos-15-intel
+    runs-on: macos-15
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -99,7 +99,7 @@ jobs:
           assert info['LSSupportsOpeningDocumentsInPlace'] is True
           assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
           assert info['CFBundleShortVersionString'] == '3.1.0'
-          assert str(info['CFBundleVersion']) == '310'
+          assert str(info['CFBundleVersion']) == '311'
           PYTHON
           cd dist
           /usr/bin/zip -qry Planner-3.1.0.ipa Payload
