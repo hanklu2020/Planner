@@ -19,6 +19,31 @@ jobs:
           dirname "$(find "$RUNNER_TEMP/tools" -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
       - name: Generate project
         run: xcodegen generate
+      - name: Build iPhone app
+        run: |
+          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/Planner.app dist/Payload/
+          python3 - <<'PYTHON'
+          import plistlib
+          with open('dist/Payload/Planner.app/Info.plist', 'rb') as file:
+              info = plistlib.load(file)
+          assert info['UIFileSharingEnabled'] is True
+          assert info['LSSupportsOpeningDocumentsInPlace'] is True
+          assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
+          assert info['CFBundleShortVersionString'] == '3.1.0'
+          assert str(info['CFBundleVersion']) == '315'
+          PYTHON
+          cd dist
+          /usr/bin/zip -qry Planner-3.1.0.ipa Payload
+          unzip -t Planner-3.1.0.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Planner-IPA
+          path: dist/Planner-3.1.0.ipa
+          if-no-files-found: error
       - name: Select iPhone simulator
         run: |
           SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; data=json.load(sys.stdin); print(next(d["udid"] for group in data["devices"].values() for d in group if d["name"].startswith("iPhone")))')
@@ -36,7 +61,7 @@ jobs:
           import json
           result = json.load(open('PlannerTests.json'))
           print(result)
-          assert result['passedTests'] >= 45 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
+          assert result['passedTests'] >= 52 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
       - name: Collect only test-generated books
         run: |
@@ -56,7 +81,7 @@ jobs:
           import json
           result = json.load(open('PlannerUITests.json'))
           print(result)
-          assert result['passedTests'] >= 4 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
+          assert result['passedTests'] >= 5 and result['failedTests'] == 0 and result.get('skippedTests',0) == 0
           PYTHON
       - name: Export failure evidence
         if: failure()
@@ -71,42 +96,3 @@ jobs:
             PlannerUITests.json
             failure-attachments/
             PlannerUITests.xcresult/Info.plist
-  package:
-    runs-on: macos-15
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install XcodeGen
-        run: |
-          xcodebuild -version
-          curl --retry 2 -fsSL https://github.com/yonaskolb/XcodeGen/releases/download/2.44.1/xcodegen.zip -o "$RUNNER_TEMP/gen.zip"
-          unzip -qo "$RUNNER_TEMP/gen.zip" -d "$RUNNER_TEMP/tools"
-          dirname "$(find "$RUNNER_TEMP/tools" -type f -name xcodegen | head -1)" >> "$GITHUB_PATH"
-      - name: Generate project
-        run: xcodegen generate
-      - name: Build iPhone app
-        run: |
-          xcodebuild -project Planner.xcodeproj -scheme Planner -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' build
-      - name: Package unsigned IPA
-        run: |
-          mkdir -p dist/Payload
-          cp -R build/Build/Products/Release-iphoneos/Planner.app dist/Payload/
-          python3 - <<'PYTHON'
-          import plistlib
-          with open('dist/Payload/Planner.app/Info.plist', 'rb') as file:
-              info = plistlib.load(file)
-          assert info['UIFileSharingEnabled'] is True
-          assert info['LSSupportsOpeningDocumentsInPlace'] is True
-          assert info['CFBundleIdentifier'] == 'com.personalplanner.mvp'
-          assert info['CFBundleShortVersionString'] == '3.1.0'
-          assert str(info['CFBundleVersion']) == '314'
-          PYTHON
-          cd dist
-          /usr/bin/zip -qry Planner-3.1.0.ipa Payload
-          unzip -t Planner-3.1.0.ipa
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Planner-IPA
-          path: dist/Planner-3.1.0.ipa
-          if-no-files-found: error
-
