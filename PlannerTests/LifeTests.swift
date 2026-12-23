@@ -55,9 +55,6 @@ final class LifeTests: XCTestCase {
         XCTAssertTrue(restored.tasks.isEmpty)
         for book in [Book.contacts, .journal(String(first.calendarDay.prefix(4)))] {
             let bytes = try book.render(restored)
-            let target = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let name = book == .contacts ? "SyntheticContacts.pdf" : "SyntheticJournal.pdf"
-            try bytes.write(to: target.appendingPathComponent(name), options: .atomic)
             let pdf = try XCTUnwrap(PDFDocument(data: bytes))
             XCTAssertGreaterThan(pdf.pageCount, 0)
             XCTAssertFalse((pdf.string ?? "").contains("NOT_FOR_PRINT"))
@@ -145,5 +142,73 @@ final class LifeTests: XCTestCase {
         let restored = try Edition.restore(parts.mapValues { try Edition.unpack(Edition.pack($0)) })
         XCTAssertEqual(Set(restored.journal.map(\.id)), Set(d.journal.map(\.id)))
         print("Annual sample: \(pdf.pageCount) pages, \(data.count) bytes, \(restored.journal.count) entries")
+    }
+
+    func testPrintableExamples() throws {
+        // Draw the visual fixture from scratch. No photo library or user storage.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1; format.opaque = true
+        let art = UIGraphicsImageRenderer(size: CGSize(width: 1200, height: 640), format: format)
+            .jpegData(withCompressionQuality: 0.94) { ctx in
+                let c = ctx.cgContext
+                func color(_ rgb: Int) -> CGColor {
+                    UIColor(red: CGFloat(rgb >> 16)/255, green: CGFloat(rgb >> 8 & 255)/255,
+                            blue: CGFloat(rgb & 255)/255, alpha: 1).cgColor
+                }
+                func band(_ rgb: Int, _ y: CGFloat, _ h: CGFloat) {
+                    c.setFillColor(color(rgb)); c.fill(CGRect(x: 0, y: y, width: 1200, height: h))
+                }
+                let colors = [color(0x92BCBE), color(0xFFE2B0), color(0xF0A875)] as CFArray
+                if let sky = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: nil) {
+                    c.drawLinearGradient(sky, start: .zero, end: CGPoint(x: 0, y: 400), options: [])
+                }
+                c.setFillColor(color(0xFFF9D6)); c.fillEllipse(in: CGRect(x: 746,y: 161,width: 144,height: 144))
+                func hill(_ tone: Int, _ y: CGFloat, _ a: CGFloat, _ b: CGFloat, _ end: CGFloat) {
+                    c.beginPath(); c.move(to: CGPoint(x: 0, y: y))
+                    c.addCurve(to: CGPoint(x: 1200, y: end), control1: CGPoint(x: 413, y: a), control2: CGPoint(x: 753, y: b))
+                    c.addLine(to: CGPoint(x: 1200,y: 650)); c.addLine(to: CGPoint(x: 0,y: 650))
+                    c.setFillColor(color(tone)); c.fillPath()
+                }
+                hill(0xAC9691, 319, 98, 432, 280)
+                hill(0x547D80, 261, 446, 212, 355)
+                band(0x89AFAB, 370, 270)
+                for i in 0..<36 {
+                    let dx = CGFloat(i * 37 % 87)
+                    c.setFillColor(color(0xFFE4A8))
+                    c.fill(CGRect(x: 772 + dx/2, y: 373 + CGFloat(i)*6, width: 114 - dx, height: 3))
+                }
+                hill(0x306063, 300, 290, 670, 521)
+                hill(0x163F43, 407, 601, 660, 423)
+                for i in 0..<18 {
+                    let x = CGFloat(i * 23)
+                    let y = CGFloat(135 + (i * 47 % 107) + i*14)
+                    c.setFillColor(color(0x163F43)); c.fill(CGRect(x: x-3,y: y,width: 6,height: 330))
+                    for layer in 0..<4 {
+                        let top = y + CGFloat(layer*31)
+                        let w = CGFloat(22 + layer*6)
+                        c.move(to: CGPoint(x: x, y: top))
+                        c.addLine(to: CGPoint(x: x-w, y: top+90))
+                        c.addLine(to: CGPoint(x: x+w, y: top+90)); c.fillPath()
+                    }
+                }
+            }
+        let date = try XCTUnwrap(PlannerDates.date(forDay: "2026-12-19"))
+        var doc = PlannerDocument()
+        doc.journal = [JournalEntry(date: date, text: "週末晚餐  ·  家庭\n\n飯後陪媽媽散步。她走到湖邊停下來，說今天的天空很像外婆家門口的那條河。\u{fffc}回家的路上，她教我把那道菜的火候記下來。原來以前總是煮過頭，只因我太急著掀鍋蓋。\n\n下次換我做給她吃。", images: [JournalImage(jpeg: art)])]
+        let tag = ContactTag(categoryID: "family", name: "家人")
+        doc.tagCatalog = ContactTagCatalog(tags: [tag])
+        doc.contacts = [Contact(name: "媽媽", details: "喜歡收集食譜，週末傍晚方便通話。", tagIDs: [tag.id], birthday: ContactBirthday(month: 5, day: 8)),
+                        Contact(name: "林晨", details: "讀書會的朋友，下次交換短篇小說。", birthday: ContactBirthday(month: 3, day: 12)),
+                        Contact(name: "林晨", details: "曾一起籌備交流會。", archived: true)]
+        for (i, line) in ["一起散步，約好下次由我準備晚餐。","選定下一期的書單。","寄來上次活動的合照。"].enumerated() {
+            doc.interactions.append(Interaction(contactID: doc.contacts[i].id, date: PlannerDates.shifted(date, .day, by: -i*29), text: line))
+        }
+        let target = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        for book in [Book.contacts, .journal("2026")] {
+            let data = try book.render(doc)
+            let name = book == .contacts ? "SyntheticContacts.pdf" : "SyntheticJournal.pdf"
+            try data.write(to: target.appendingPathComponent(name), options: .atomic)
+            XCTAssertEqual(PDFDocument(data: data)?.pageCount, 1)
+        }
     }
 }

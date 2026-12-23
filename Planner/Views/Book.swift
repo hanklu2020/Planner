@@ -7,11 +7,26 @@ enum Book: Hashable {
         switch self { case .journal(let year): return "Journal-\(year)"
         case .contacts: return "Contacts" }
     }
+    // Supply XMP through Quartz so it owns the cross-reference table and metadata stream.
+    private static let archiveMetadata = Data("""
+    <?xpacket begin="\u{FEFF}" id="W5M0MpCehiHzreSzNTczkc9d"?>
+    <x:xmpmeta xmlns:x="adobe:ns:meta/">
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+        <rdf:Description rdf:about="" xmlns:pdfaid="http://www.aiim.org/pdfa/ns/id/">
+          <pdfaid:part>2</pdfaid:part>
+          <pdfaid:conformance>U</pdfaid:conformance>
+        </rdf:Description>
+      </rdf:RDF>
+    </x:xmpmeta>
+    <?xpacket end="w"?>
+    """.utf8)
+
     func render(_ document: PlannerDocument) throws -> Data {
         let bounds = CGRect(x: 0, y: 0, width: 595, height: 842)
         let accent = UIColor(red: 0.19, green: 0.39, blue: 0.32, alpha: 1)
         var failed = false
         let bytes = UIGraphicsPDFRenderer(bounds: bounds).pdfData { context in
+            context.cgContext.addDocumentMetadata(Self.archiveMetadata as CFData)
             var y: CGFloat = 0
             var number = 0
             func begin() {
@@ -57,11 +72,22 @@ enum Book: Hashable {
                         text(paragraph)
                         if let photos = entry.images, i < photos.count {
                             autoreleasepool {
-                                guard let image = UIImage(data: photos[i].jpeg) else { failed = true; return }
+                                guard let provider = CGDataProvider(data: photos[i].jpeg as CFData),
+                                      let bitmap = CGImage(jpegDataProviderSource: provider, decode: nil,
+                                                           shouldInterpolate: false, intent: .perceptual) else {
+                                    failed = true; return
+                                }
+                                let image = UIImage(cgImage: bitmap)
                                 let factor = min(487 / image.size.width, 370 / image.size.height)
                                 let w = image.size.width * factor, h = image.size.height * factor
                                 if y+h > 760 { begin() }
-                                image.draw(in: CGRect(x: (595-w)/2, y: y, width: w, height: h))
+                                let gc = context.cgContext
+                                gc.saveGState()
+                                gc.interpolationQuality = .none
+                                gc.translateBy(x: (595-w)/2, y: y+h)
+                                gc.scaleBy(x: 1, y: -1)
+                                gc.draw(bitmap, in: CGRect(x: 0, y: 0, width: w, height: h))
+                                gc.restoreGState()
                                 y += h + 16
                             }
                         }
